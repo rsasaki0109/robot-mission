@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
-use robot_foresight::ForecastSet;
+use robot_foresight::{AgentForecast, ForecastSet, TimedState, TrajectoryMode, WorldForecast};
 use robot_navigation::{
     HeightField, Splat, TerrainAstar, TerrainObjective, TerrainProblem, TerrainSpaceTimeAstar,
     TerrainVehicle, TimedTerrainPath, TimedTerrainProblem,
@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::surface::OFF_SURFACE_M;
 use crate::{
-    floor_name, parse_command, Building, Command, MissionError, Seed, SurfaceGrid, SurfaceParams,
-    Target,
+    first_crossing, floor_name, parse_command, Building, Command, Door, Floor, MissionError, Seed,
+    SurfaceGrid, SurfaceParams, Target,
 };
 
 /// One floor's walkable surface, with the stairs that go up from it.
@@ -39,6 +39,21 @@ pub struct Leg {
     pub path: TimedTerrainPath,
 }
 
+/// A stop to open a door on the way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Opening {
+    /// The door.
+    pub door: u64,
+    /// The leg it is on.
+    pub leg: usize,
+    /// Where the robot stands while it opens the door (m).
+    pub at: DVec3,
+    /// When it starts (s).
+    pub start_s: f64,
+    /// When the door is open and the robot walks on (s).
+    pub end_s: f64,
+}
+
 /// A planned mission.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MissionPlan {
@@ -48,9 +63,121 @@ pub struct MissionPlan {
     pub target: Target,
     /// The legs, in order.
     pub legs: Vec<Leg>,
+    /// Doors opened on the way.
+    pub openings: Vec<Opening>,
 }
 
 impl MissionPlan {
+    /// The plan as another robot's forecast: one certain mode along it,
+    /// every 0.2 s from `from_s` until it ends (and 5 s standing at the
+    /// goal), as an upright capsule of `radius_m` and `half_height_m`
+    /// centred `half_height_m` above the ground. Planning a second robot
+    /// against it reserves this robot's space-time.
+    #[must_use]
+    pub fn as_agent(
+        &self,
+        id: u64,
+        from_s: f64,
+        radius_m: f64,
+        half_height_m: f64,
+    ) -> AgentForecast {
+        let end = self.end_s() + 5.0;
+        let n = ((end - from_s) / 0.2).ceil().max(1.0) as usize;
+        let states = (0..=n)
+            .map(|k| from_s + 0.2 * k as f64)
+            .filter_map(|t| {
+                self.position_at(t).map(|(p, _)| TimedState {
+                    t_s: t,
+                    position_m: p + DVec3::Z * half_height_m,
+                    velocity_mps: DVec3::ZERO,
+                })
+            })
+            .collect();
+        AgentForecast {
+            agent_id: id,
+            radius_m,
+            half_height_m,
+            sigma0_m: 0.05,
+            sigma_growth_mps: 0.0,
+            modes: vec![TrajectoryMode {
+                probability: 1.0,
+                states,
+            }],
+        }
+    }
+
+    /// Where the plan ends (m).
+    #[must_use]
+    pub fn end_point(&self) -> Option<DVec3> {
+        self.legs.last().and_then(|l| l.path.points.last().copied())
+    }
+
+    /// Adds a stop before every closed door in `doors` that a leg passes
+    /// through: `stand_off_m` before the doorway along the path, for
+    /// `open_s`; everything after it happens that much later.
+    pub fn open_doors(&mut self, doors: &[Door], stand_off_m: f64, open_s: f64) {
+        for i in 0..self.legs.len() {
+            let floor = self.legs[i].floor;
+            for door in doors.iter().filter(|d| d.floor == floor) {
+                let (a, b) = door.doorway();
+                let path = &self.legs[i].path;
+                let Some((k, x)) = first_crossing(&path.points, a, b) else {
+                    continue;
+                };
+                // Walk back from the crossing by the stand-off.
+                let mut left = stand_off_m;
+                let (mut j, mut p) = (k, x.extend(path.points[k].z));
+                let u;
+                loop {
+                    let q = path.points[j];
+                    let d = p.truncate().distance(q.truncate());
+                    if d >= left || j == 0 {
+                        let f = if d > 1e-9 { (left / d).min(1.0) } else { 1.0 };
+                        p = p.lerp(q, f);
+                        // Fraction of segment j..j+1 at p.
+                        let seg = path.points[j + 1].truncate() - q.truncate();
+                        u = if seg.length() > 1e-9 {
+                            (p.truncate() - q.truncate()).length() / seg.length()
+                        } else {
+                            0.0
+                        };
+                        break;
+                    }
+                    left -= d;
+                    p = q;
+                    j -= 1;
+                }
+                let t = path.times_s[j] + u * (path.times_s[j + 1] - path.times_s[j]);
+                let leg = &mut self.legs[i].path;
+                leg.points.insert(j + 1, p);
+                leg.times_s.insert(j + 1, t);
+                leg.points.insert(j + 2, p);
+                leg.times_s.insert(j + 2, t + open_s);
+                for tt in leg.times_s.iter_mut().skip(j + 3) {
+                    *tt += open_s;
+                }
+                for later in self.legs.iter_mut().skip(i + 1) {
+                    for tt in &mut later.path.times_s {
+                        *tt += open_s;
+                    }
+                }
+                for o in &mut self.openings {
+                    if o.start_s > t {
+                        o.start_s += open_s;
+                        o.end_s += open_s;
+                    }
+                }
+                self.openings.push(Opening {
+                    door: door.id,
+                    leg: i,
+                    at: p,
+                    start_s: t,
+                    end_s: t + open_s,
+                });
+            }
+        }
+    }
+
     /// When the last leg ends (s).
     #[must_use]
     pub fn end_s(&self) -> f64 {
@@ -89,10 +216,181 @@ pub struct Mission {
     pub building: Building,
     /// One walkable surface per floor, stairs going up included.
     pub levels: Vec<Level>,
+    /// The grid the levels are on: origin, cells in x and y.
+    pub grid: (DVec2, usize, usize),
+    /// How the surfaces were grown.
+    pub params: SurfaceParams,
     /// The robot, as a ground vehicle.
     pub vehicle: TerrainVehicle,
     /// The planner for each leg.
     pub planner: TerrainSpaceTimeAstar,
+}
+
+/// One floor's walkable surface: the stairs going up from it grown first,
+/// then the floor from the largest of its patches that gives the most
+/// surface.
+fn grow_level(
+    building: &Building,
+    grid: &SurfaceGrid,
+    floor: &Floor,
+) -> Result<Level, MissionError> {
+    let on_floor = |_: DVec2, z: f64| (z - floor.z_m).abs() < 0.4;
+    // Stairs going up: grown first, from the first tread, kept off
+    // the floor beneath them.
+    let up: Vec<_> = building
+        .stairs
+        .iter()
+        .filter(|s| s.lower == floor.index)
+        .collect();
+    let stair_allow: Vec<Box<dyn Fn(DVec2, f64) -> bool>> = up
+        .iter()
+        .map(|s| {
+            let (min, max, z0, top) = (s.min, s.max, floor.z_m, s.max.z);
+            Box::new(move |p: DVec2, z: f64| {
+                p.x > min.x - 0.1
+                    && p.x < max.x + 0.1
+                    && p.y > min.y - 0.1
+                    && p.y < max.y + 0.1
+                    && z > z0 + 0.1
+                    && z < top + 0.3
+            }) as Box<dyn Fn(DVec2, f64) -> bool>
+        })
+        .collect();
+    let mut patches: Vec<_> = building
+        .objects
+        .iter()
+        .filter(|o| o.category.eq_ignore_ascii_case("floor") && (o.max.z - floor.z_m).abs() < 0.3)
+        .collect();
+    patches.sort_by(|a, b| {
+        let area = |o: &&crate::CatalogObject| (o.max.x - o.min.x) * (o.max.y - o.min.y);
+        area(b).total_cmp(&area(a))
+    });
+    let best = patches
+        .iter()
+        .take(6)
+        .map(|o| {
+            let mut seeds: Vec<Seed<'_>> = up
+                .iter()
+                .zip(&stair_allow)
+                .filter_map(|(s, allow)| {
+                    let (p, z) = grid.stairs_seed(s.min.truncate(), s.max.truncate(), floor.z_m)?;
+                    Some(Seed {
+                        min: p - DVec2::splat(0.01),
+                        max: p + DVec2::splat(0.01),
+                        z,
+                        allow: allow.as_ref(),
+                    })
+                })
+                .collect();
+            let c = o.centre().truncate();
+            seeds.push(Seed {
+                min: c - DVec2::splat(0.5),
+                max: c + DVec2::splat(0.5),
+                z: floor.z_m,
+                allow: &on_floor,
+            });
+            (grid.grow(&seeds), c)
+        })
+        .max_by_key(|(f, _)| {
+            let (fx, fy) = f.dims();
+            (0..fy)
+                .flat_map(|y| (0..fx).map(move |x| (x, y)))
+                .filter(|(x, y)| walkable(f, *x, *y, floor.z_m))
+                .count()
+        })
+        .ok_or_else(|| {
+            MissionError::Invalid(format!(
+                "no walkable surface on {}",
+                floor_name(floor.index)
+            ))
+        })?;
+    Ok(Level {
+        floor: floor.index,
+        field: best.0,
+        seed: best.1,
+    })
+}
+
+/// `path` with a pause of `delay_s` at the point `before_m` short of its
+/// end (along the path), if the shifted path stays clear of `forecast` for
+/// a robot of `radius_m`; the path as is for no delay.
+fn hold_before_end(
+    path: &TimedTerrainPath,
+    delay_s: f64,
+    before_m: f64,
+    forecast: &ForecastSet,
+    radius_m: f64,
+) -> Option<TimedTerrainPath> {
+    if delay_s <= 0.0 {
+        return Some(path.clone());
+    }
+    let n = path.points.len();
+    let mut k = n - 1;
+    let mut left = before_m;
+    while k > 0 && left > 0.0 {
+        left -= path.points[k]
+            .truncate()
+            .distance(path.points[k - 1].truncate());
+        k -= 1;
+    }
+    let mut out = path.clone();
+    out.points.insert(k + 1, path.points[k]);
+    out.times_s.insert(k + 1, path.times_s[k] + delay_s);
+    for t in out.times_s.iter_mut().skip(k + 2) {
+        *t += delay_s;
+    }
+    let clear = out
+        .points
+        .windows(2)
+        .zip(out.times_s.windows(2))
+        .all(|(p, ts)| {
+            let steps = ((ts[1] - ts[0]) / 0.25).ceil().max(1.0) as usize;
+            (0..=steps).all(|j| {
+                let u = j as f64 / steps as f64;
+                let q = p[0].lerp(p[1], u) + DVec3::Z * 0.3;
+                forecast.collision_probability(q, radius_m, ts[0] + u * (ts[1] - ts[0])) <= 0.05
+            })
+        });
+    clear.then_some(out)
+}
+
+/// The part of `field` within `margin_m` of the box around `points`.
+fn crop_around(field: &HeightField, points: &[DVec3], margin_m: f64) -> HeightField {
+    let (nx, ny) = field.dims();
+    let res = field.resolution_m();
+    let o = field.origin_m();
+    let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+    for p in points {
+        lo = lo.min(p.truncate());
+        hi = hi.max(p.truncate());
+    }
+    let cell = |v: f64, o: f64, n: usize| (((v - o) / res).floor().max(0.0) as usize).min(n - 1);
+    let (x0, y0) = (
+        cell(lo.x - margin_m, o.x, nx),
+        cell(lo.y - margin_m, o.y, ny),
+    );
+    let (x1, y1) = (
+        cell(hi.x + margin_m, o.x, nx),
+        cell(hi.y + margin_m, o.y, ny),
+    );
+    let (cx, cy) = ((x1 - x0 + 1).max(2), (y1 - y0 + 1).max(2));
+    let heights = (0..cy)
+        .flat_map(|y| (0..cx).map(move |x| (x, y)))
+        .map(|(x, y)| field.node_height((x0 + x).min(nx - 1), (y0 + y).min(ny - 1)))
+        .collect();
+    HeightField::new(field.node_position(x0, y0), res, cx, cy, heights)
+        .expect("a crop of a valid field")
+}
+
+/// The node of `level` at the floor's height (not on stairs) nearest `p`
+/// for which `ok(node index)` holds.
+fn nearest_on(level: &Level, floor_z: f64, p: DVec2, ok: impl Fn(usize) -> bool) -> Option<DVec2> {
+    let (nx, ny) = level.field.dims();
+    (0..ny)
+        .flat_map(|y| (0..nx).map(move |x| (x, y)))
+        .filter(|(x, y)| (level.field.node_height(*x, *y) - floor_z).abs() < 0.15 && ok(y * nx + x))
+        .map(|(x, y)| level.field.node_position(x, y))
+        .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
 }
 
 fn walkable(field: &HeightField, ix: usize, iy: usize, floor_z: f64) -> bool {
@@ -118,90 +416,16 @@ impl Mission {
         vehicle: TerrainVehicle,
     ) -> Result<Self, MissionError> {
         let grid = SurfaceGrid::new(splats, origin, nx, ny, params);
-        let mut levels = Vec::new();
-        for floor in &building.floors {
-            let on_floor = |_: DVec2, z: f64| (z - floor.z_m).abs() < 0.4;
-            // Stairs going up: grown first, from the first tread, kept off
-            // the floor beneath them.
-            let up: Vec<_> = building
-                .stairs
-                .iter()
-                .filter(|s| s.lower == floor.index)
-                .collect();
-            let stair_allow: Vec<Box<dyn Fn(DVec2, f64) -> bool>> = up
-                .iter()
-                .map(|s| {
-                    let (min, max, z0, top) = (s.min, s.max, floor.z_m, s.max.z);
-                    Box::new(move |p: DVec2, z: f64| {
-                        p.x > min.x - 0.1
-                            && p.x < max.x + 0.1
-                            && p.y > min.y - 0.1
-                            && p.y < max.y + 0.1
-                            && z > z0 + 0.1
-                            && z < top + 0.3
-                    }) as Box<dyn Fn(DVec2, f64) -> bool>
-                })
-                .collect();
-            let mut patches: Vec<_> = building
-                .objects
-                .iter()
-                .filter(|o| {
-                    o.category.eq_ignore_ascii_case("floor") && (o.max.z - floor.z_m).abs() < 0.3
-                })
-                .collect();
-            patches.sort_by(|a, b| {
-                let area = |o: &&crate::CatalogObject| (o.max.x - o.min.x) * (o.max.y - o.min.y);
-                area(b).total_cmp(&area(a))
-            });
-            let best = patches
-                .iter()
-                .take(6)
-                .map(|o| {
-                    let mut seeds: Vec<Seed<'_>> = up
-                        .iter()
-                        .zip(&stair_allow)
-                        .filter_map(|(s, allow)| {
-                            let (p, z) =
-                                grid.stairs_seed(s.min.truncate(), s.max.truncate(), floor.z_m)?;
-                            Some(Seed {
-                                min: p - DVec2::splat(0.01),
-                                max: p + DVec2::splat(0.01),
-                                z,
-                                allow: allow.as_ref(),
-                            })
-                        })
-                        .collect();
-                    let c = o.centre().truncate();
-                    seeds.push(Seed {
-                        min: c - DVec2::splat(0.5),
-                        max: c + DVec2::splat(0.5),
-                        z: floor.z_m,
-                        allow: &on_floor,
-                    });
-                    (grid.grow(&seeds), c)
-                })
-                .max_by_key(|(f, _)| {
-                    let (fx, fy) = f.dims();
-                    (0..fy)
-                        .flat_map(|y| (0..fx).map(move |x| (x, y)))
-                        .filter(|(x, y)| walkable(f, *x, *y, floor.z_m))
-                        .count()
-                })
-                .ok_or_else(|| {
-                    MissionError::Invalid(format!(
-                        "no walkable surface on {}",
-                        floor_name(floor.index)
-                    ))
-                })?;
-            levels.push(Level {
-                floor: floor.index,
-                field: best.0,
-                seed: best.1,
-            });
-        }
+        let levels = building
+            .floors
+            .iter()
+            .map(|f| grow_level(&building, &grid, f))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             building,
             levels,
+            grid: (origin, nx, ny),
+            params: *params,
             vehicle,
             planner: TerrainSpaceTimeAstar {
                 wait_s: 0.5,
@@ -226,21 +450,33 @@ impl Mission {
         p: DVec2,
         ok: impl Fn(usize) -> bool,
     ) -> Option<DVec2> {
-        let level = &self.levels[floor];
-        let z = self.building.floors[floor].z_m;
-        let (nx, ny) = level.field.dims();
-        (0..ny)
-            .flat_map(|y| (0..nx).map(move |x| (x, y)))
-            .filter(|(x, y)| (level.field.node_height(*x, *y) - z).abs() < 0.15 && ok(y * nx + x))
-            .map(|(x, y)| level.field.node_position(x, y))
-            .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+        nearest_on(&self.levels[floor], self.building.floors[floor].z_m, p, ok)
+    }
+
+    /// Regrows one floor's level over `splats` (on this mission's grid),
+    /// e.g. with a door moved.
+    ///
+    /// # Errors
+    ///
+    /// [`MissionError::Invalid`] if the floor has no walkable surface.
+    pub fn regrow(&self, floor: usize, splats: &[Splat]) -> Result<Level, MissionError> {
+        let (origin, nx, ny) = self.grid;
+        let grid = SurfaceGrid::new(splats, origin, nx, ny, &self.params);
+        grow_level(&self.building, &grid, &self.building.floors[floor])
     }
 
     /// Cells of `floor`'s level a robot can reach from its seed without
     /// steeper slopes than the vehicle takes.
     #[must_use]
     pub fn reachable(&self, floor: usize) -> Vec<bool> {
-        let level = &self.levels[floor];
+        self.reachable_on(&self.levels[floor])
+    }
+
+    /// [`Mission::reachable`] on any level of this building, e.g. one grown
+    /// with a door closed.
+    #[must_use]
+    pub fn reachable_on(&self, level: &Level) -> Vec<bool> {
+        let floor = level.floor;
         let f = &level.field;
         let (nx, ny) = f.dims();
         let z0 = self.building.floors[floor].z_m;
@@ -251,9 +487,8 @@ impl Mission {
             .max(self.vehicle.max_descent_rad)
             .tan();
         let mut seen = vec![false; nx * ny];
-        let Some(start) = self
-            .nearest_on_floor(floor, level.seed, |_| true)
-            .and_then(|p| f.nearest_node(p))
+        let Some(start) =
+            nearest_on(level, z0, level.seed, |_| true).and_then(|p| f.nearest_node(p))
         else {
             return seen;
         };
@@ -330,21 +565,21 @@ impl Mission {
         let fail = |e: robot_foresight::ForesightError| {
             MissionError::NoPlan(format!("on the {}: {e}", floor_name(floor)))
         };
+        // Plan in space first, then walk it at the vehicle's speed for each
+        // slope.
+        let path = TerrainAstar {
+            max_expansions: 2_000_000,
+        }
+        .plan(&TerrainProblem {
+            field: field.clone(),
+            start_m: from,
+            goal_m: to,
+            vehicle: self.vehicle,
+            objective: TerrainObjective::WalkingTime,
+            enforce_limits: true,
+        })
+        .map_err(fail)?;
         if forecast.agents.is_empty() {
-            // Nobody to wait for: plan in space, then walk it at the
-            // vehicle's speed for each slope.
-            let path = TerrainAstar {
-                max_expansions: 2_000_000,
-            }
-            .plan(&TerrainProblem {
-                field,
-                start_m: from,
-                goal_m: to,
-                vehicle: self.vehicle,
-                objective: TerrainObjective::WalkingTime,
-                enforce_limits: true,
-            })
-            .map_err(fail)?;
             let mut times = vec![t];
             for w in path.points.windows(2) {
                 let h = w[0].truncate().distance(w[1].truncate()).max(1e-9);
@@ -356,9 +591,13 @@ impl Mission {
                 times_s: times,
             });
         }
+        // People to wait for or go round: plan in space and time on the
+        // surface within 1.5 m of the spatial path (the whole house in
+        // time is too large a search).
+        let crop = crop_around(&field, &path.points, 1.5);
         self.planner
             .plan(&TimedTerrainProblem {
-                field,
+                field: Arc::new(crop),
                 forecast: Arc::new(forecast.clone()),
                 start_m: from,
                 start_t_s: t,
@@ -392,7 +631,9 @@ impl Mission {
         let mut floor = self.building.floor_of(start.z);
         let mut at = start.truncate();
         let mut t = start_t_s;
-        let mut legs = Vec::new();
+        let mut legs: Vec<Leg> = Vec::new();
+        // Waypoints: each landing on the way, then the goal.
+        let mut stops = Vec::new();
         while floor != target.floor {
             let (next, lower) = if target.floor > floor {
                 (floor + 1, floor)
@@ -402,31 +643,94 @@ impl Mission {
             let landing = self.landing(lower).ok_or_else(|| {
                 MissionError::NoPlan(format!("no stairs from the {}", floor_name(lower)))
             })?;
-            let path = self.leg(floor, at, landing, t, forecast)?;
-            t = *path.times_s.last().unwrap_or(&t);
-            legs.push(Leg {
-                description: if next > floor {
-                    format!("to the stairs and up to the {}", floor_name(next))
-                } else {
-                    format!("to the stairs on the {}", floor_name(floor))
-                },
-                floor,
-                path,
-            });
-            // The landing is on both levels: the next leg starts there.
-            at = landing;
+            let description = if next > floor {
+                format!("to the stairs and up to the {}", floor_name(next))
+            } else {
+                format!("to the stairs on the {}", floor_name(floor))
+            };
+            stops.push((floor, landing, description));
             floor = next;
         }
-        let path = self.leg(floor, at, goal, t, forecast)?;
-        legs.push(Leg {
-            description: format!("to {}", target.description),
-            floor,
-            path,
-        });
+        stops.push((floor, goal, format!("to {}", target.description)));
+        let mut prev: Option<TimedTerrainPath> = None;
+        for (i, (floor, to, description)) in stops.iter().enumerate() {
+            // Where the next leg cannot start in time (someone is on the
+            // stairs, coming the other way), wait longer on this one, short
+            // of the landing.
+            let mut planned = None;
+            let mut last_err = None;
+            for delay in (0..=40).map(f64::from) {
+                let Some(before) = prev.as_ref() else {
+                    match self.leg(*floor, at, *to, t, forecast) {
+                        Ok(p) => planned = Some((None, p)),
+                        Err(e) => last_err = Some(e),
+                    }
+                    break;
+                };
+                let Some(held) = hold_before_end(before, delay, 1.2, forecast, 0.35) else {
+                    continue;
+                };
+                let start = *held.times_s.last().unwrap_or(&t);
+                match self.leg(*floor, at, *to, start, forecast) {
+                    Ok(p) => {
+                        planned = Some((Some(held), p));
+                        break;
+                    }
+                    Err(e) => last_err = Some(e),
+                }
+                if forecast.agents.is_empty() {
+                    break;
+                }
+            }
+            let Some((held, path)) = planned else {
+                return Err(last_err.unwrap_or_else(|| {
+                    MissionError::NoPlan("no safe time to take the stairs".into())
+                }));
+            };
+            if let Some(h) = held {
+                if let Some(l) = legs.last_mut() {
+                    l.path = h;
+                }
+            }
+            t = *path.times_s.last().unwrap_or(&t);
+            at = *to;
+            prev = Some(path.clone());
+            legs.push(Leg {
+                description: description.clone(),
+                floor: *floor,
+                path,
+            });
+            let _ = i;
+        }
         Ok(MissionPlan {
             command,
             target,
             legs,
+            openings: Vec::new(),
         })
+    }
+
+    /// Plans several commands one after another ("go to the kitchen", then
+    /// "go to the bedroom upstairs"), each from where the last one ended.
+    ///
+    /// # Errors
+    ///
+    /// The first command's parse, match or planning error.
+    pub fn plan_sequence(
+        &self,
+        texts: &[&str],
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<Vec<MissionPlan>, MissionError> {
+        let mut out: Vec<MissionPlan> = Vec::new();
+        let (mut at, mut t) = (start, start_t_s);
+        for text in texts {
+            let plan = self.plan(text, at, t, forecast)?;
+            at = plan.end_point().unwrap_or(at);
+            t = plan.end_s();
+            out.push(plan);
+        }
+        Ok(out)
     }
 }

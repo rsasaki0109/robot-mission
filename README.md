@@ -13,6 +13,25 @@ them, picks the nearest bedroom on a floor above, and plans two legs: across
 the ground floor and up the stairs, then across the first floor to the
 bedroom. The view is cut away above the floor the robot is on.
 
+<table>
+<tr>
+<td width="50%"><img src="docs/media/door_upstairs.gif" width="100%" alt="The Go2 waiting at the foot of the stairs for a person coming down, then opening a shut bedroom door with an arm on its back"></td>
+<td width="50%"><img src="docs/media/two_robots.gif" width="100%" alt="Two robots with different missions sharing one staircase: one waits upstairs while the other climbs"></td>
+</tr>
+<tr>
+<td><b>People and doors.</b> The same command on a busier day: someone
+is coming down the stairs, so the robot waits at the foot (legs planned in
+space and time around the forecast person); and the bedroom door, open in
+the scan, is shut. The robot opens it with an arm on its back (inverse
+kinematics, robot-manipulation) and walks in. A costmap sees a wall.</td>
+<td><b>Two robots, task sequences.</b> A: "go to the kitchen", then "go to
+the bedroom upstairs". B, upstairs: "go to the living room". The stairs are
+one robot wide; B is planned against A's plan as a reservation and waits
+upstairs until A is up. Planned alone (grey), B meets A head-on on the
+stairs at 13.7 s.</td>
+</tr>
+</table>
+
 A navigator plans between coordinates on one map. A costmap navigator such
 as Nav2 has one floor per map and no idea what a room is. This crate adds:
 
@@ -32,6 +51,17 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
   first tread before the floor beneath it (`SurfaceGrid::stairs_seed` picks
   the tread from which the surface climbs highest, not a pile of boxes beside
   it).
+- **`Door`:** a quasi-static obstacle the robot can open.
+  `Mission::door_closing` finds how a door scanned open closes (of the four
+  ways its leaf can swing shut, the one that cuts off the most floor), and
+  `MissionPlan::open_doors` adds a stop before each closed door on the way.
+- **People and other robots:** with a forecast, each leg is planned in
+  space and time (`TerrainSpaceTimeAstar`) on the surface near its spatial
+  path; if the next floor's leg cannot start in time (someone on the stairs
+  coming the other way), the robot waits short of the landing.
+  `MissionPlan::as_agent` turns a plan into a forecast, so a second robot
+  plans against the first's reservation; `Mission::plan_sequence` plans
+  commands one after another.
 - **`Mission`:** one walkable surface per floor (with the stairs going up from
   it), the landing where two floors' surfaces meet, and plans in legs with
   robot-navigation's `TerrainAstar` (or `TerrainSpaceTimeAstar` around
@@ -87,17 +117,43 @@ cargo run --release --example upstairs -- data/house.ply data/house.json \
     data/example-robot-data upstairs.gif "go to the bedroom upstairs"
 ```
 
+## The other two GIFs
+
+- **People and doors** (`examples/door_upstairs.rs`): the house split with
+  its doors as quasi-static objects (robot-navigation's
+  `hm3d_semantics.py --also door`). The bedroom door (object 463) is open
+  in the scan; closed, it cuts off 2,240 cells (5.6 m²) of the first
+  floor, so the bedroom has no other way in. Today it is shut: its splats
+  are turned about the hinge. A person comes down the stairs from 0 s to
+  10.5 s; the robot reaches the foot first and waits. At the door it stands
+  0.71 m from the handle; a 6-DoF arm (0.7 m reach, about a Unitree Z1)
+  reaches the handle by damped-least-squares IK (`SerialChain`), follows
+  it round while it is in reach, and folds back: 7.5 s. Arrival 43.5 s.
+- **Two robots** (`examples/two_robots.rs`): A is planned first; B against
+  A's plan as a forecast. B holds on its first leg until its leg down the
+  stairs can start; it arrives at 45.3 s, never closer than 0.16 m to A
+  (after both bodies). Planned alone it arrives at 19.1 s, through A.
+
+```bash
+python3 scripts/splat/hm3d_semantics.py ... --lift 1.62 --also door  # in robot-navigation
+cargo run --release --example door_upstairs -- data/house_static_d.ply \
+    data/house_objects_d.ply data/house_d.json data/example-robot-data door_upstairs.gif
+cargo run --release --example two_robots -- data/house.ply data/house.json \
+    data/example-robot-data two_robots.gif
+```
+
 ## Limits
 
 - Rooms are named by simple rules from what is in them; a room with
   nothing telling stays "room".
 - The command grammar is small and fixed: no synonyms, no "the second
-  bedroom", no sequences of tasks yet.
+  bedroom"; sequences are lists of commands.
+- Opening a door is a scripted arm motion on IK, not a contact
+  simulation; the door's hinge side is inferred from the floor it cuts off.
+- Two robots are planned by priority (B around A), not jointly.
 - Stairs are found by the scan's "stairs" annotation, one flight per pair
   of floors; landings between flights and lifts are not modelled.
-- Doors are taken as they were scanned. Narrow doorways can be closed to the
-  robot by its width and roll limit: on the first floor of this house, the
-  bathrooms are out of reach.
+- Narrow doorways can be closed to the robot by its width and roll limit.
 
 ## License
 

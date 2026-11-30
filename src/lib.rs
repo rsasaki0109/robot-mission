@@ -17,20 +17,26 @@
 //!   a seed, over the up-facing splats of a scan, step by step, with
 //!   headroom: one [`robot_navigation::HeightField`] per floor, stairs
 //!   included, although the floors lie above one another.
+//! - [`Door`]s are quasi-static obstacles a robot can open:
+//!   [`Mission::door_closing`] finds how a door scanned open closes, and
+//!   [`MissionPlan::open_doors`] adds a stop to open each closed door a
+//!   plan passes through.
 //! - [`Mission`] plans the legs: to the stairs on one floor, up them, on to
 //!   the goal on the next, each with robot-navigation's
 //!   [`robot_navigation::TerrainSpaceTimeAstar`].
 
 mod building;
 mod catalog;
+mod door;
 mod language;
 mod mission;
 mod surface;
 
 pub use building::{floor_name, Building, Floor, Room, Stairs, Target, TargetKind};
 pub use catalog::{Catalog, CatalogObject};
+pub use door::{first_crossing, Door};
 pub use language::{parse_command, Command, FloorQualifier};
-pub use mission::{Leg, Level, Mission, MissionPlan};
+pub use mission::{Leg, Level, Mission, MissionPlan, Opening};
 pub use surface::{walkable_surface, Seed, SurfaceGrid, SurfaceParams};
 
 /// Errors of the mission layer.

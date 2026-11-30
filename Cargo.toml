@@ -20,6 +20,7 @@ thiserror = "2"
 
 [dev-dependencies]
 approx = "0.5"
+robot_manipulation = { git = "https://github.com/rsasaki0109/robot-manipulation", rev = "f075ea4c7b2f913f22197cb4ab70ed413b5714a6" }
 color_quant = "1.1"
 gif = "0.14"
 png = "0.18"

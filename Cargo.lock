@@ -173,6 +173,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "robot_manipulation"
+version = "0.1.0"
+source = "git+https://github.com/rsasaki0109/robot-manipulation?rev=f075ea4c7b2f913f22197cb4ab70ed413b5714a6#f075ea4c7b2f913f22197cb4ab70ed413b5714a6"
+dependencies = [
+ "glam",
+ "robot_foresight",
+ "serde",
+]
+
+[[package]]
 name = "robot_mission"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +192,7 @@ dependencies = [
  "glam",
  "png",
  "robot_foresight",
+ "robot_manipulation",
  "robot_navigation",
  "roxmltree",
  "serde",
