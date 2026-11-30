@@ -1,0 +1,51 @@
+//! The mission layer over [`robot_navigation`]: from "go to the bedroom
+//! upstairs" to timed paths, floor by floor.
+//!
+//! A navigator plans between coordinates on one map. A mission says where
+//! to go in words, in a building with several floors. This crate fills the
+//! gap:
+//!
+//! - [`Catalog`] reads a scan's annotated objects (category, region,
+//!   bounding box), as written by robot-navigation's
+//!   `scripts/splat/hm3d_semantics.py` for HM3D scans.
+//! - [`Building`] infers the floors (from the floor surfaces), the rooms
+//!   (regions, named by what is in them: a bed makes a bedroom) and the
+//!   stairs between floors.
+//! - [`parse_command`] turns "go to the bedroom upstairs" into a target and
+//!   a floor qualifier; [`Building::resolve`] picks the room or object.
+//! - [`walkable_surface`] grows the surface a legged robot can walk on from
+//!   a seed, over the up-facing splats of a scan, step by step, with
+//!   headroom: one [`robot_navigation::HeightField`] per floor, stairs
+//!   included, although the floors lie above one another.
+//! - [`Mission`] plans the legs: to the stairs on one floor, up them, on to
+//!   the goal on the next, each with robot-navigation's
+//!   [`robot_navigation::TerrainSpaceTimeAstar`].
+
+mod building;
+mod catalog;
+mod language;
+mod mission;
+mod surface;
+
+pub use building::{floor_name, Building, Floor, Room, Stairs, Target, TargetKind};
+pub use catalog::{Catalog, CatalogObject};
+pub use language::{parse_command, Command, FloorQualifier};
+pub use mission::{Leg, Level, Mission, MissionPlan};
+pub use surface::{walkable_surface, Seed, SurfaceGrid, SurfaceParams};
+
+/// Errors of the mission layer.
+#[derive(Debug, thiserror::Error)]
+pub enum MissionError {
+    /// The command could not be understood.
+    #[error("cannot parse command: {0}")]
+    Parse(String),
+    /// Nothing in the building matches the command.
+    #[error("no match: {0}")]
+    NoMatch(String),
+    /// Bad input data.
+    #[error("invalid input: {0}")]
+    Invalid(String),
+    /// A leg could not be planned.
+    #[error("no plan: {0}")]
+    NoPlan(String),
+}
