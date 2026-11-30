@@ -48,14 +48,18 @@ The view is cut away above the floor the robot is on.</td>
 </tr>
 <tr>
 <td><img src="docs/media/lift_share.gif" width="100%" alt="Two robots in a lift lobby: A takes the lift to the fifth floor, B takes the turning stairs to the second floor rather than wait for the car"></td>
-<td></td>
+<td><img src="docs/media/errand.gif" width="100%" alt="A Go2 with an arm goes upstairs, picks a book off a shelf in the office, carries it down on its back and holds it out to the person who asked"></td>
 </tr>
 <tr>
 <td><b>One lift, two robots.</b> A books the car to the fifth floor. B,
 for the second floor, would wait for it to come back (63 s), so it takes
 the turning stairs (28 s). Ignoring A's booking (grey), B would ride in
 A's car.</td>
-<td></td>
+<td><b>"Bring me the book from upstairs."</b> An errand, not a goal: to
+the nearest book the robot can carry and reach (the scan also calls a 6 m
+shelf and books on a high shelf "book"), the arm takes it off the shelf
+and folds it onto the robot's back, back down the stairs, and the arm
+holds it out to whoever asked. 65 s.</td>
 </tr>
 </table>
 
@@ -105,6 +109,13 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
   "lounge"), and sequences ("go to the kitchen, then the bedroom
   upstairs": `split_sequence`, `Mission::plan_text`). `examples/ask.rs`
   prints what commands resolve to, without rendering.
+- **Errands:** `parse_errand` reads "bring me the book from upstairs",
+  "fetch a towel", "take the pillow to the living room": an item (as a
+  command target, "from the bedroom" as "in the bedroom") and where it
+  goes (back to whoever asked, or a place). `Mission::plan_errand` fetches
+  the nearest matching object at most `MAX_ITEM_M` long and within
+  `REACH_M` of its floor, with stops to pick it up and to hand it over
+  (`ErrandPlan`: `pick_s`, `drop_s`, `carrying`).
 - **`Mission`:** one walkable surface per floor (with the stairs going up from
   it), the landing where two floors' surfaces meet, and plans in legs with
   robot-navigation's `TerrainAstar` (or `TerrainSpaceTimeAstar` around
@@ -208,6 +219,11 @@ cargo run --release --example two_robots -- data/house.ply data/house.json \
   below's ceiling, so the two floors meet at the top tread and the floor
   cell beside it; of those, the first that both floors' surfaces can walk
   to is the landing.
+- **Errand** (`examples/errand.rs`): the house, "bring me the book from
+  upstairs". The arm (as in `door_upstairs.rs`) reaches for the book by
+  position IK, folds onto the robot's back with it, and at the end holds it
+  out at hand height to the person, who stands on open floor beside where
+  the robot stops. The book's own splats move with the gripper.
 - **One lift, two robots** (`examples/lift_share.rs`): A, "take the lift
   to the fifth floor", books the car (`Mission::book_lift`); B, two
   seconds later, "go to the second floor". With the car taken until 33.5 s
@@ -222,8 +238,11 @@ cargo run --release --example lift -- data/tower.ply data/tower.json \
     data/example-robot-data lift.gif   # see the example's header for the scan
 cargo run --release --example lift_share -- data/tower.ply data/tower.json \
     data/example-robot-data lift_share.gif
+cargo run --release --example errand -- data/house.ply data/house.json \
+    data/example-robot-data errand.gif "bring me the book from upstairs"
 cargo run --release --example ask -- data/house.ply data/house.json \
-    "go to the second bedroom upstairs" "take me to the table in the kitchen"
+    "go to the second bedroom upstairs" "take me to the table in the kitchen" \
+    "bring me the book from upstairs"
 ```
 
 ## Limits
@@ -235,6 +254,9 @@ cargo run --release --example ask -- data/house.ply data/house.json \
   does not parse.
 - Opening a door is a scripted arm motion on IK, not a contact
   simulation; the door's hinge side is inferred from the floor it cuts off.
+- Picking up and handing over are scripted arm motions on IK, timed stops
+  in the plan, not grasp planning; "carryable" is the annotated box's size
+  and height, not its weight.
 - Two robots are planned by priority (B around A), not jointly.
 - Stairs are found by the scan's "stairs" annotation (and, for turning
   stairs, the half landings between floors).

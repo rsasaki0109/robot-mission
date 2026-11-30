@@ -74,6 +74,8 @@ pub enum TargetKind {
     /// A floor ("go to the fifth floor"): its lift stop, or its largest
     /// patch of floor.
     Floor(usize),
+    /// A point: where an errand was asked from ("bring me ...").
+    Point,
 }
 
 /// A resolved goal: a room or an object on a floor.
@@ -309,6 +311,18 @@ impl Building {
             .map_or(0, |f| f.index)
     }
 
+    /// The floor an object at height `z` stands on: the highest floor not
+    /// more than 0.3 m above it (an object on a high shelf is still on the
+    /// floor below).
+    #[must_use]
+    pub fn floor_under(&self, z: f64) -> usize {
+        self.floors
+            .iter()
+            .filter(|f| f.z_m <= z + 0.3)
+            .max_by(|a, b| a.z_m.total_cmp(&b.z_m))
+            .map_or_else(|| self.floor_of(z), |f| f.index)
+    }
+
     /// The room or object a command names, on the floors it allows, nearest
     /// to `from` (a floor change counts as 10 m). Rooms are matched by
     /// name, objects by category.
@@ -370,7 +384,7 @@ impl Building {
             .objects
             .iter()
             .filter(|o| o.category.eq_ignore_ascii_case(want))
-            .map(|o| (o, self.floor_of(o.min.z)))
+            .map(|o| (o, self.floor_under(o.min.z)))
             .filter(|(_, f)| allowed(*f))
             .map(|(o, f)| {
                 (
@@ -404,7 +418,7 @@ impl Building {
                 .objects
                 .iter()
                 .filter(|o| o.category.eq_ignore_ascii_case(anchor))
-                .map(|o| (o.centre().truncate(), self.floor_of(o.min.z)))
+                .map(|o| (o.centre().truncate(), self.floor_under(o.min.z)))
                 .collect();
             all = all
                 .into_iter()
@@ -474,6 +488,7 @@ mod tests {
                 obj(5, "bed", 3, [0.5, 0.5, 2.8], [2.5, 2.5, 3.4]),
                 obj(6, "floor", 4, [3.0, 0.0, 2.78], [6.0, 4.0, 2.82]),
                 obj(7, "desk", 4, [4.0, 3.0, 2.8], [5.0, 3.6, 3.5]),
+                obj(8, "book", 1, [0.2, 0.2, 2.0], [0.4, 0.4, 2.2]),
             ],
         };
         Building::from_catalog(&c).unwrap()
@@ -513,5 +528,12 @@ mod tests {
                 from
             )
             .is_err());
+        // A book on a high shelf downstairs is nearer the floor above in
+        // height, but it is on the ground floor.
+        assert_eq!(b.floor_under(2.0), 0);
+        let t = b
+            .resolve(&parse_command("go to the book").unwrap(), from)
+            .unwrap();
+        assert_eq!((t.kind, t.floor), (TargetKind::Object(8), 0));
     }
 }

@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::surface::OFF_SURFACE_M;
 use crate::{
-    first_crossing, floor_name, parse_command, Building, Command, Door, Floor, MissionError, Seed,
-    SurfaceGrid, SurfaceParams, Target, TargetKind,
+    first_crossing, floor_name, parse_command, Building, Command, Deliver, Door, Errand, Floor,
+    MissionError, Seed, SurfaceGrid, SurfaceParams, Target, TargetKind,
 };
 
 /// One floor's walkable surface, with the stairs that go up from it.
@@ -267,6 +267,62 @@ impl MissionPlan {
             }
         }
         None
+    }
+}
+
+/// The largest item an errand fetches, along its longest side (m).
+pub const MAX_ITEM_M: f64 = 1.0;
+/// How high above its floor an item may lie to be picked up (m).
+pub const REACH_M: f64 = 1.2;
+
+/// A planned errand: to the item, picking it up, carrying it, handing it
+/// over.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ErrandPlan {
+    /// What was asked.
+    pub errand: Errand,
+    /// To the item.
+    pub fetch: MissionPlan,
+    /// With the item, to where it goes.
+    pub carry: MissionPlan,
+    /// Picking it up: from the end of `fetch` to the start of `carry` (s).
+    pub pick_s: (f64, f64),
+    /// Handing it over or putting it down, after `carry` (s).
+    pub drop_s: (f64, f64),
+}
+
+impl ErrandPlan {
+    /// When it is done (s).
+    #[must_use]
+    pub fn end_s(&self) -> f64 {
+        self.drop_s.1
+    }
+
+    /// The object fetched.
+    #[must_use]
+    pub fn item(&self) -> Option<u64> {
+        match self.fetch.target.kind {
+            TargetKind::Object(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Position at `t_s`, and the plan it is on: `fetch` until the item is
+    /// picked up, `carry` after.
+    #[must_use]
+    pub fn position_at(&self, t_s: f64) -> Option<(DVec3, &MissionPlan)> {
+        let plan = if t_s < self.pick_s.1 {
+            &self.fetch
+        } else {
+            &self.carry
+        };
+        plan.position_at(t_s).map(|(p, _)| (p, plan))
+    }
+
+    /// Whether the robot has the item at `t_s`.
+    #[must_use]
+    pub fn carrying(&self, t_s: f64) -> bool {
+        t_s >= self.pick_s.1 && t_s < self.drop_s.1
     }
 }
 
@@ -609,6 +665,7 @@ impl Mission {
             }),
             TargetKind::Object(_) => p.distance(target.point) < 1.0,
             TargetKind::Floor(_) => p.distance(target.point) < 2.0,
+            TargetKind::Point => p.distance(target.point) < 1.0,
         };
         ok.then_some(p)
     }
@@ -893,9 +950,27 @@ impl Mission {
         forecast: &ForecastSet,
         via: Via,
     ) -> Result<MissionPlan, MissionError> {
+        let targets = self.building.candidates(&command, asked_from);
+        self.plan_targets(
+            command, targets, asked_from, start, start_t_s, forecast, via,
+        )
+    }
+
+    /// The plan to the first of `targets` the robot can reach.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_targets(
+        &self,
+        command: Command,
+        targets: Vec<Target>,
+        asked_from: DVec3,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+        via: Via,
+    ) -> Result<MissionPlan, MissionError> {
         let mut skipped = Vec::new();
         let mut last_err = None;
-        for target in self.building.candidates(&command, asked_from) {
+        for target in targets {
             let Some(goal) = self.reachable_goal(&target) else {
                 skipped.push(format!("{} (shut in)", target.description));
                 continue;
@@ -1135,6 +1210,106 @@ impl Mission {
             let _ = i;
         }
         Ok(legs)
+    }
+
+    /// Plans an errand such as "bring me the book from the bedroom
+    /// upstairs" ([`parse_errand`](crate::parse_errand)): to the nearest
+    /// matching object the robot can reach and carry (at most
+    /// [`MAX_ITEM_M`] long, within [`REACH_M`] of its floor), `handle_s` to pick it up, back to `start`
+    /// (or to the place named) with it, and `handle_s` to hand it over.
+    ///
+    /// # Errors
+    ///
+    /// Parse, match or planning errors; [`MissionError::NoMatch`] if the
+    /// item is a room or a floor, not something to carry.
+    pub fn plan_errand(
+        &self,
+        text: &str,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+        handle_s: f64,
+    ) -> Result<ErrandPlan, MissionError> {
+        let errand = crate::parse_errand(text)?;
+        // Only objects can be fetched: small enough to carry, low enough
+        // to reach from their floor.
+        let carryable = |t: &Target| {
+            let TargetKind::Object(id) = t.kind else {
+                return false;
+            };
+            self.building.objects.iter().any(|o| {
+                let size = o.max - o.min;
+                o.id == id
+                    && size.max_element() <= MAX_ITEM_M
+                    && o.min.z - self.building.floors[t.floor].z_m <= REACH_M
+            })
+        };
+        let targets: Vec<Target> = self
+            .building
+            .candidates(&errand.item, start)
+            .into_iter()
+            .filter(carryable)
+            .collect();
+        if targets.is_empty() {
+            return Err(MissionError::NoMatch(format!(
+                "no {} to carry (at most {MAX_ITEM_M} m, within {REACH_M} m of the floor)",
+                errand.item.target
+            )));
+        }
+        let fetch = self.plan_targets(
+            errand.item.clone(),
+            targets,
+            start,
+            start,
+            start_t_s,
+            forecast,
+            Via::Either,
+        )?;
+        let at = fetch.end_point().unwrap_or(start);
+        let pick_s = (fetch.end_s(), fetch.end_s() + handle_s);
+        let carry = match &errand.deliver {
+            Deliver::Me => {
+                let floor = self.building.floor_of(start.z);
+                let target = Target {
+                    kind: TargetKind::Point,
+                    description: format!("back to you on the {}", floor_name(floor)),
+                    floor,
+                    point: start.truncate(),
+                };
+                let goal = self.reachable_goal(&target).ok_or_else(|| {
+                    MissionError::NoPlan("cannot get back to where it was asked".into())
+                })?;
+                let (legs, rides, alternative) =
+                    self.plan_to(&target, goal, at, pick_s.1, forecast, Via::Either)?;
+                MissionPlan {
+                    command: Command {
+                        target: "me".into(),
+                        floor: crate::FloorQualifier::Floor(floor),
+                        ordinal: 0,
+                        in_room: None,
+                        near: None,
+                    },
+                    target,
+                    legs,
+                    openings: Vec::new(),
+                    rides,
+                    alternative,
+                    asked_from: start,
+                    skipped: Vec::new(),
+                }
+            }
+            Deliver::To(place) => {
+                self.plan_command(place.clone(), start, at, pick_s.1, forecast, Via::Either)?
+            }
+        };
+        let drop_s = (carry.end_s(), carry.end_s() + handle_s);
+        Ok(ErrandPlan {
+            errand,
+            fetch,
+            carry,
+            pick_s,
+            drop_s,
+        })
     }
 
     /// Plans "go to the kitchen, then the bedroom upstairs": the text split

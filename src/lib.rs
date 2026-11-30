@@ -21,6 +21,10 @@
 //!   [`Mission::door_closing`] finds how a door scanned open closes, and
 //!   [`MissionPlan::open_doors`] adds a stop to open each closed door a
 //!   plan passes through.
+//! - [`parse_errand`] and [`Mission::plan_errand`] fetch and carry: "bring
+//!   me the book from upstairs" is a plan to the nearest book the robot can
+//!   carry and reach, a stop to pick it up, the way back, and a stop to hand
+//!   it over ([`ErrandPlan`]).
 //! - [`Mission`] plans the legs: to the stairs on one floor, up them, on to
 //!   the goal on the next, each with robot-navigation's
 //!   [`robot_navigation::TerrainSpaceTimeAstar`].
@@ -35,8 +39,12 @@ mod surface;
 pub use building::{floor_name, Building, Floor, LiftStop, Room, Stairs, Target, TargetKind};
 pub use catalog::{Catalog, CatalogObject};
 pub use door::{first_crossing, Door};
-pub use language::{parse_command, split_sequence, Command, FloorQualifier};
-pub use mission::{Leg, Level, Lift, Mission, MissionPlan, Opening, Ride, Via};
+pub use language::{
+    parse_command, parse_errand, split_sequence, Command, Deliver, Errand, FloorQualifier,
+};
+pub use mission::{
+    ErrandPlan, Leg, Level, Lift, Mission, MissionPlan, Opening, Ride, Via, MAX_ITEM_M, REACH_M,
+};
 pub use surface::{walkable_surface, Seed, SurfaceGrid, SurfaceParams};
 
 /// Errors of the mission layer.

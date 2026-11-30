@@ -69,6 +69,79 @@ fn canonical(name: &str) -> String {
         .to_string()
 }
 
+/// Where an errand takes what it fetched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Deliver {
+    /// Back to whoever asked, where they asked ("bring me ...").
+    Me,
+    /// To a place ("... to the kitchen").
+    To(Command),
+}
+
+/// A parsed errand: fetch something and take it somewhere.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Errand {
+    /// What to fetch: "the book in the bedroom, upstairs".
+    pub item: Command,
+    /// Where to take it.
+    pub deliver: Deliver,
+}
+
+/// Parses errands such as "bring me the book from the bedroom upstairs",
+/// "fetch a towel" or "take the pillow to the living room".
+///
+/// The grammar: a verb ("bring", "fetch", "get", "carry", "take"), an
+/// optional "me", the item as for [`parse_command`] ("from the bedroom"
+/// reads as "in the bedroom"), and an optional destination ("to the
+/// kitchen", "to me"). Without a destination the item comes back to
+/// whoever asked.
+///
+/// # Errors
+///
+/// [`MissionError::Parse`] if the text is not an errand or names no item.
+pub fn parse_errand(text: &str) -> Result<Errand, MissionError> {
+    let s = format!(
+        " {} ",
+        text.trim()
+            .trim_end_matches(['.', '!', '?'])
+            .to_ascii_lowercase()
+            .replace("please", " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let not = || MissionError::Parse(text.into());
+    let rest = ["bring", "fetch", "get", "carry", "take"]
+        .iter()
+        .find_map(|v| s.strip_prefix(&format!(" {v} ")))
+        .ok_or_else(not)?;
+    // "take me to ...", "take the lift to ...": going, not fetching.
+    if ["me to ", "the lift ", "the elevator "]
+        .iter()
+        .any(|w| rest.starts_with(w))
+    {
+        return Err(not());
+    }
+    let rest = format!(" {}", rest.strip_prefix("me ").unwrap_or(rest));
+    let (item, deliver) = if let Some(i) = rest.rfind(" to me ") {
+        (format!("{}{}", &rest[..i], &rest[i + 6..]), Deliver::Me)
+    } else if let Some(i) = rest.rfind(" to the ") {
+        let place = parse_command(&format!("go{}", &rest[i..]))?;
+        (rest[..i].to_string(), Deliver::To(place))
+    } else {
+        (rest, Deliver::Me)
+    };
+    let item = item
+        .replace(" from upstairs", " upstairs")
+        .replace(" from downstairs", " downstairs")
+        .replace(" from the ", " in the ");
+    let item = parse_command(&item).map_err(|_| not())?;
+    if item.target == FLOOR_TARGET {
+        return Err(not());
+    }
+    Ok(Errand { item, deliver })
+}
+
 /// Splits "go to the kitchen, then the bedroom upstairs" into one command
 /// text per step, at "then", "and then", "after that" and semicolons. A
 /// step without a verb is a "go to".
@@ -257,6 +330,39 @@ mod tests {
             (c.target.as_str(), c.floor),
             (FLOOR_TARGET, FloorQualifier::Floor(5))
         );
+        let e = parse_errand("Bring me the book from the bedroom upstairs!").unwrap();
+        assert_eq!(
+            (
+                e.item.target.as_str(),
+                e.item.in_room.as_deref(),
+                e.item.floor
+            ),
+            ("book", Some("bedroom"), FloorQualifier::Up)
+        );
+        assert_eq!(e.deliver, Deliver::Me);
+        let e = parse_errand("take the pillow to the living room downstairs").unwrap();
+        assert_eq!(e.item.target, "pillow");
+        assert_eq!(e.item.floor, FloorQualifier::Any);
+        let Deliver::To(place) = e.deliver else {
+            panic!("a place")
+        };
+        assert_eq!(
+            (place.target.as_str(), place.floor),
+            ("living room", FloorQualifier::Down)
+        );
+        assert_eq!(
+            parse_errand("fetch a towel to me").unwrap().item.target,
+            "towel"
+        );
+        assert_eq!(
+            parse_errand("bring me a plush toy from upstairs")
+                .unwrap()
+                .item,
+            parse_command("a plush toy upstairs").unwrap()
+        );
+        assert!(parse_errand("go to the kitchen").is_err());
+        assert!(parse_errand("take me to the kitchen").is_err());
+        assert!(parse_errand("take the lift to the fifth floor").is_err());
         let c = parse_command("go to floor 3").unwrap();
         assert_eq!(
             (c.target.as_str(), c.floor),

@@ -5,7 +5,8 @@
 //! cargo run --release --example ask -- data/house.ply data/house.json \
 //!     "go to the second bedroom upstairs" \
 //!     "take me to the table in the kitchen" \
-//!     "go to the kitchen, then the bedroom upstairs"
+//!     "go to the kitchen, then the bedroom upstairs" \
+//!     "bring me the book from the bedroom upstairs"
 //! ```
 
 use glam::{DVec2, DVec3};
@@ -50,6 +51,21 @@ fn main() {
     let start = DVec3::new(env("ASK_SX", -3.5), env("ASK_SY", -2.0), env("ASK_SZ", 0.0));
     for text in &args[3..] {
         println!("\"{text}\"");
+        if robot_mission::parse_errand(text).is_ok() {
+            match mission.plan_errand(text, start, 0.0, &ForecastSet::empty(0.0), 3.0) {
+                Ok(e) => println!(
+                    "  -> {} at {:.1} s, picked up by {:.1} s, {} at {:.1} s, done {:.1} s",
+                    e.fetch.target.description,
+                    e.fetch.end_s(),
+                    e.pick_s.1,
+                    e.carry.target.description,
+                    e.carry.end_s(),
+                    e.end_s()
+                ),
+                Err(e) => println!("  !! {e}"),
+            }
+            continue;
+        }
         match mission.plan_text(text, start, 0.0, &ForecastSet::empty(0.0)) {
             Ok(plans) => {
                 for p in plans {
