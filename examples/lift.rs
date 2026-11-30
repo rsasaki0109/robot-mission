@@ -9,9 +9,9 @@
 //!   from its doors ([`Building::lift_stops`]).
 //! - **Mission:** "the fifth floor" is a floor goal. [`Mission::plan`] tries
 //!   the lift and the stairs and takes the sooner: to the lift, wait for
-//!   the car (called from the ground floor), ride, and out. The stairs here
-//!   turn at half landings, which the mission layer does not join yet, so
-//!   only the lift is planned ([`MissionPlan::alternative`] says why).
+//!   the car (called from the ground floor), ride, and out, in 33.5 s. By
+//!   the stairs, four turning flights with half landings, it would be
+//!   86.2 s ([`MissionPlan::alternative`]).
 //! - **Lift:** 1 m/s, 4 s for the doors and getting in or out.
 //!
 //! The building is cut open along the lift lobby to show all floors.
@@ -301,7 +301,12 @@ fn draw_frame(
         _ => format!("THERE: {}", plan.target.description.to_ascii_uppercase()),
     };
     cv.text(14, 33, &step, [0.95; 3]);
-    let status = "BY STAIRS: NO PLAN (HALF LANDINGS)".to_string();
+    let status = plan
+        .alternative
+        .as_deref()
+        .unwrap_or("-")
+        .to_ascii_uppercase()
+        .replace(" S", "S");
     cv.panel(6, H as i64 - 30, 12 * status.len() as i64 + 20, 24);
     cv.text(16, H as i64 - 24, &status, [1.0; 3]);
     cv.bytes()

@@ -298,7 +298,8 @@ impl SurfaceGrid {
                 z[i] = h;
             }
         }
-        // Steps to a ramp: mean over the reached cells of a window.
+        // Steps to a ramp: mean over the reached cells of a window that are
+        // within 0.6 m of the cell's height.
         let k = params.smooth_cells as i64;
         let smooth: Vec<f64> = (0..nx * ny)
             .map(|i| {
@@ -310,7 +311,9 @@ impl SurfaceGrid {
                 for y in (cy - k).max(0)..=(cy + k).min(ny as i64 - 1) {
                     for x in (cx - k).max(0)..=(cx + k).min(nx as i64 - 1) {
                         let v = z[y as usize * nx + x as usize];
-                        if !v.is_nan() {
+                        // Only the same surface: not the floor below a
+                        // stair's top tread.
+                        if !v.is_nan() && (v - z[i]).abs() < 0.6 {
                             sum += v;
                             n += 1.0;
                         }

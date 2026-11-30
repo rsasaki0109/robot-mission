@@ -28,8 +28,9 @@ costmap robot handed the first bedroom's coordinates runs its recoveries
 (grey) and fails.</td>
 <td><b>"Take the lift to the fifth floor."</b> An apartment building's
 lift lobby, five floors (HM3D 00803). The mission layer finds the lift's
-stops from the scan's lift doors, calls the car, rides and gets out. One
-map per floor, as a costmap navigator has, cannot do this.</td>
+stops from the scan's lift doors, calls the car, rides and gets out in
+33.5 s; by the turning stairs it would take 86 s. One map per floor, as a
+costmap navigator has, cannot do this.</td>
 </tr>
 <tr>
 <td><img src="docs/media/two_robots.gif" width="100%" alt="Two robots with different missions sharing one staircase: one waits upstairs while the other climbs"></td>
@@ -40,10 +41,21 @@ map per floor, as a costmap navigator has, cannot do this.</td>
 the bedroom upstairs". B, upstairs: "go to the living room". The stairs are
 one robot wide; B is planned against A's plan as a reservation and waits
 upstairs until A is up. Planned alone (grey), B meets A head-on on the
-stairs at 13.7 s.</td>
+stairs at 13.6 s.</td>
 <td><b>Floors, rooms, stairs from the scan.</b> The plain case: across the
 ground floor, up the stairs, across the first floor to the bedroom, 33 s.
 The view is cut away above the floor the robot is on.</td>
+</tr>
+<tr>
+<td><img src="docs/media/lift_share.gif" width="100%" alt="Two robots in a lift lobby: A takes the lift to the fifth floor, B takes the turning stairs to the second floor rather than wait for the car"></td>
+<td></td>
+</tr>
+<tr>
+<td><b>One lift, two robots.</b> A books the car to the fifth floor. B,
+for the second floor, would wait for it to come back (63 s), so it takes
+the turning stairs (28 s). Ignoring A's booking (grey), B would ride in
+A's car.</td>
+<td></td>
 </tr>
 </table>
 
@@ -85,7 +97,9 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
 - **Lifts:** `Building::lift_stops` from the scan's lift doors; a floor
   goal ("the fifth floor", "floor 4"); `Mission::plan` tries the lift
   (`Lift`: car speed, doors, where the car waits) and the stairs and takes
-  the sooner (`MissionPlan::rides`, `MissionPlan::alternative`).
+  the sooner (`MissionPlan::rides`, `MissionPlan::alternative`;
+  `Mission::plan_via` forces one). `Mission::book_lift` makes the car a
+  shared resource for later plans.
 - **Words:** ordinals ("the second bedroom"), places ("the table in the
   kitchen", "the chair near the desk"), synonyms ("restroom", "study",
   "lounge"), and sequences ("go to the kitchen, then the bedroom
@@ -126,8 +140,8 @@ for leg in &plan.legs {
   legged vehicle that climbs 40 degrees and slows to about 0.3 m/s on
   stairs. The stairs here average 39 degrees (18 cm risers); on a 5 cm grid,
   smoothed over 0.45 m, they stay within 40.
-- **Plan:** from the kitchen, 25.4 s across the ground floor and up the
-  stairs, then 7.6 s to the bedroom: 33.0 s in all.
+- **Plan:** from the kitchen, 24.7 s across the ground floor and up the
+  stairs, then 8.0 s to the bedroom: 32.7 s in all.
 
 ```bash
 # in robot-navigation:
@@ -157,11 +171,11 @@ cargo run --release --example upstairs -- data/house.ply data/house.json \
   10.5 s; the robot reaches the foot first and waits. At the door it stands
   0.71 m from the handle; a 6-DoF arm (0.7 m reach, about a Unitree Z1)
   reaches the handle by damped-least-squares IK (`SerialChain`), follows
-  it round while it is in reach, and folds back: 7.5 s. Arrival 43.5 s.
+  it round while it is in reach, and folds back: 7.5 s. Arrival 42.8 s.
 - **Two robots** (`examples/two_robots.rs`): A is planned first; B against
   A's plan as a forecast. B holds on its first leg until its leg down the
-  stairs can start; it arrives at 45.3 s, never closer than 0.16 m to A
-  (after both bodies). Planned alone it arrives at 19.1 s, through A.
+  stairs can start; it arrives at 45.0 s, never closer than 0.21 m to A
+  (after both bodies). Planned alone it arrives at 18.9 s, through A.
 
 ```bash
 python3 scripts/splat/hm3d_semantics.py ... --lift 1.62 --also door  # in robot-navigation
@@ -174,26 +188,40 @@ cargo run --release --example two_robots -- data/house.ply data/house.json \
 ## Replanning and the lift
 
 - **Replanning** (`examples/replan.rs`): the house as above, doors split
-  out, and no arm. The map has the bedroom door open; at 17.5 s the robot
+  out, and no arm. The map has the bedroom door open; at 16.6 s the robot
   is within 2.5 m and sees it shut. The first floor is regrown with the
   door closed, the nearest bedroom is shut in (skipped), and the robot goes
-  to the other bedroom upstairs: there at 25.0 s instead of 23.2 s. A
+  to the other bedroom upstairs: there at 24.7 s instead of 22.6 s. A
   navigator given the first bedroom's coordinates stops at the door at
-  19.7 s with no path; the grey robot acts out Nav2's default recoveries
+  19.1 s with no path; the grey robot acts out Nav2's default recoveries
   (spin, back up, wait) and fails.
 - **Lift** (`examples/lift.rs`): HM3D minival scene `00803-k1cupFYWXJ6`
   (needs a Matterport token), a stairwell and lift lobby over eight
   levels. Levels under 8 m² are half landings, not floors; the lift serves
-  floors 1 to 5. From the first floor: 3.7 s to the lift, the car comes up
-  from the ground floor (doors open at 11.8 s), rides 13.9 m and is out at
-  33.7 s. The stairs here turn at half landings, which the stairs planner
-  does not join yet, so the stairs give no plan.
+  floors 1 to 5. From the first floor: 3.5 s to the lift, the car comes up
+  from the ground floor (doors open at 11.6 s), rides 13.9 m and is out at
+  33.5 s. By the stairs, four turning flights, it would be 86.2 s.
+- **Turning stairs:** where half landings lie between two floors, the
+  flights and landings from a floor are grown as one way up, from the floor
+  itself (the floor below a flight that goes down is left to the floor
+  beneath). In a stairwell the floor above the stairs' top is the floor
+  below's ceiling, so the two floors meet at the top tread and the floor
+  cell beside it; of those, the first that both floors' surfaces can walk
+  to is the landing.
+- **One lift, two robots** (`examples/lift_share.rs`): A, "take the lift
+  to the fifth floor", books the car (`Mission::book_lift`); B, two
+  seconds later, "go to the second floor". With the car taken until 33.5 s
+  and coming back down from the fifth floor, the lift would get B there at
+  63.1 s; the stairs at 28.0 s, so it takes the stairs. Ignoring A's
+  booking (grey), B gets in A's car at 13.6 s.
 
 ```bash
 cargo run --release --example replan -- data/house_static_d.ply \
     data/house_objects_d.ply data/house_d.json data/example-robot-data replan.gif
 cargo run --release --example lift -- data/tower.ply data/tower.json \
     data/example-robot-data lift.gif   # see the example's header for the scan
+cargo run --release --example lift_share -- data/tower.ply data/tower.json \
+    data/example-robot-data lift_share.gif
 cargo run --release --example ask -- data/house.ply data/house.json \
     "go to the second bedroom upstairs" "take me to the table in the kitchen"
 ```
@@ -208,10 +236,10 @@ cargo run --release --example ask -- data/house.ply data/house.json \
 - Opening a door is a scripted arm motion on IK, not a contact
   simulation; the door's hinge side is inferred from the floor it cuts off.
 - Two robots are planned by priority (B around A), not jointly.
-- Stairs are found by the scan's "stairs" annotation, one flight per pair
-  of floors; stairs that turn at half landings are not joined yet.
-- The lift is a timetable (call, doors, ride), not a shared resource: two
-  robots could both plan to be in the car.
+- Stairs are found by the scan's "stairs" annotation (and, for turning
+  stairs, the half landings between floors).
+- The lift is booked first come, first served, one rider at a time; it does
+  not pick up a second rider on the way.
 - Narrow doorways can be closed to the robot by its width and roll limit.
 
 ## License

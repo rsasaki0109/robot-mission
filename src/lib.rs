@@ -36,7 +36,7 @@ pub use building::{floor_name, Building, Floor, LiftStop, Room, Stairs, Target, 
 pub use catalog::{Catalog, CatalogObject};
 pub use door::{first_crossing, Door};
 pub use language::{parse_command, split_sequence, Command, FloorQualifier};
-pub use mission::{Leg, Level, Lift, Mission, MissionPlan, Opening, Ride};
+pub use mission::{Leg, Level, Lift, Mission, MissionPlan, Opening, Ride, Via};
 pub use surface::{walkable_surface, Seed, SurfaceGrid, SurfaceParams};
 
 /// Errors of the mission layer.
