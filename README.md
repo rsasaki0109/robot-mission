@@ -4,33 +4,16 @@ The mission layer over [robot-navigation](https://github.com/rsasaki0109/robot-n
 from "go to the bedroom upstairs" to timed paths, floor by floor, in a scanned
 building.
 
-<p align="center"><img src="docs/media/upstairs.gif" width="100%" alt="A Unitree Go2 told to go to the bedroom upstairs, crossing a real ground floor, climbing the stairs and walking to the bedroom on the first floor"></p>
+<p align="center"><img src="docs/media/door_upstairs.gif" width="100%" alt="A Unitree Go2 told to go to the bedroom upstairs waits at the foot of the stairs for a person coming down, climbs, and opens the shut bedroom door with an arm on its back"></p>
 
 **"Go to the bedroom upstairs."** A real two-storey house (a Matterport scan
-from HM3D, with its semantic annotations). The robot is not given a
-coordinate. The mission layer finds the floors, names the rooms by what is in
-them, picks the nearest bedroom on a floor above, and plans two legs: across
-the ground floor and up the stairs, then across the first floor to the
-bedroom. The view is cut away above the floor the robot is on.
-
-<table>
-<tr>
-<td width="50%"><img src="docs/media/door_upstairs.gif" width="100%" alt="The Go2 waiting at the foot of the stairs for a person coming down, then opening a shut bedroom door with an arm on its back"></td>
-<td width="50%"><img src="docs/media/two_robots.gif" width="100%" alt="Two robots with different missions sharing one staircase: one waits upstairs while the other climbs"></td>
-</tr>
-<tr>
-<td><b>People and doors.</b> The same command on a busier day: someone
-is coming down the stairs, so the robot waits at the foot (legs planned in
-space and time around the forecast person); and the bedroom door, open in
-the scan, is shut. The robot opens it with an arm on its back (inverse
-kinematics, robot-manipulation) and walks in. A costmap sees a wall.</td>
-<td><b>Two robots, task sequences.</b> A: "go to the kitchen", then "go to
-the bedroom upstairs". B, upstairs: "go to the living room". The stairs are
-one robot wide; B is planned against A's plan as a reservation and waits
-upstairs until A is up. Planned alone (grey), B meets A head-on on the
-stairs at 13.7 s.</td>
-</tr>
-</table>
+from HM3D, with its semantic annotations); the robot is given words, not a
+coordinate. The mission layer finds the floors, names the rooms by what is
+in them and picks the nearest bedroom upstairs. Someone is coming down the
+stairs, so it waits at the foot (legs planned in space and time around the
+forecast person). The bedroom door, open in the scan, is shut today: the
+robot opens it with an arm on its back (inverse kinematics,
+robot-manipulation) and walks in. A costmap sees a wall.
 
 <table>
 <tr>
@@ -47,6 +30,20 @@ costmap robot handed the first bedroom's coordinates runs its recoveries
 lift lobby, five floors (HM3D 00803). The mission layer finds the lift's
 stops from the scan's lift doors, calls the car, rides and gets out. One
 map per floor, as a costmap navigator has, cannot do this.</td>
+</tr>
+<tr>
+<td><img src="docs/media/two_robots.gif" width="100%" alt="Two robots with different missions sharing one staircase: one waits upstairs while the other climbs"></td>
+<td><img src="docs/media/upstairs.gif" width="100%" alt="The Go2 crossing the ground floor, climbing the stairs and walking to the bedroom on the first floor"></td>
+</tr>
+<tr>
+<td><b>Two robots, task sequences.</b> A: "go to the kitchen", then "go to
+the bedroom upstairs". B, upstairs: "go to the living room". The stairs are
+one robot wide; B is planned against A's plan as a reservation and waits
+upstairs until A is up. Planned alone (grey), B meets A head-on on the
+stairs at 13.7 s.</td>
+<td><b>Floors, rooms, stairs from the scan.</b> The plain case: across the
+ground floor, up the stairs, across the first floor to the bedroom, 33 s.
+The view is cut away above the floor the robot is on.</td>
 </tr>
 </table>
 
@@ -114,7 +111,7 @@ for leg in &plan.legs {
 }
 ```
 
-## The house in the GIF
+## The house in the GIFs
 
 - **Scan:** HM3D example scene `00861-GLAQ4DNUx5U` (Habitat-Matterport 3D,
   Ramakrishnan et al., NeurIPS 2021), public, with its semantic
@@ -149,7 +146,7 @@ cargo run --release --example upstairs -- data/house.ply data/house.json \
     data/example-robot-data upstairs.gif "go to the bedroom upstairs"
 ```
 
-## The other two GIFs
+## People, doors and two robots
 
 - **People and doors** (`examples/door_upstairs.rs`): the house split with
   its doors as quasi-static objects (robot-navigation's
