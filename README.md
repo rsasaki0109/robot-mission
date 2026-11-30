@@ -32,6 +32,24 @@ stairs at 13.7 s.</td>
 </tr>
 </table>
 
+<table>
+<tr>
+<td width="50%"><img src="docs/media/replan.gif" width="100%" alt="The robot sees the bedroom door shut, finds that bedroom shut in, and replans to the other bedroom upstairs while a costmap robot spins at the door"></td>
+<td width="50%"><img src="docs/media/lift.gif" width="100%" alt="A Go2 calls a lift, rides it four floors up in a real apartment building and steps out"></td>
+</tr>
+<tr>
+<td><b>When the map is wrong.</b> No arm this time. The robot sees the
+bedroom door shut, regrows the floor with it closed, finds that bedroom
+shut in and plans the same words again: the next bedroom upstairs. A
+costmap robot handed the first bedroom's coordinates runs its recoveries
+(grey) and fails.</td>
+<td><b>"Take the lift to the fifth floor."</b> An apartment building's
+lift lobby, five floors (HM3D 00803). The mission layer finds the lift's
+stops from the scan's lift doors, calls the car, rides and gets out. One
+map per floor, as a costmap navigator has, cannot do this.</td>
+</tr>
+</table>
+
 A navigator plans between coordinates on one map. A costmap navigator such
 as Nav2 has one floor per map and no idea what a room is. This crate adds:
 
@@ -62,6 +80,20 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
   `MissionPlan::as_agent` turns a plan into a forecast, so a second robot
   plans against the first's reservation; `Mission::plan_sequence` plans
   commands one after another.
+- **Replanning:** when the robot finds the world not as the map said (a
+  door shut), `Mission::regrow` and `Mission::set_level` update the floor,
+  and `Mission::replan` plans the same command again from where it is.
+  Targets it cannot reach are skipped (`MissionPlan::skipped`):
+  `Mission::reachable_goal` checks that the goal is inside the room.
+- **Lifts:** `Building::lift_stops` from the scan's lift doors; a floor
+  goal ("the fifth floor", "floor 4"); `Mission::plan` tries the lift
+  (`Lift`: car speed, doors, where the car waits) and the stairs and takes
+  the sooner (`MissionPlan::rides`, `MissionPlan::alternative`).
+- **Words:** ordinals ("the second bedroom"), places ("the table in the
+  kitchen", "the chair near the desk"), synonyms ("restroom", "study",
+  "lounge"), and sequences ("go to the kitchen, then the bedroom
+  upstairs": `split_sequence`, `Mission::plan_text`). `examples/ask.rs`
+  prints what commands resolve to, without rendering.
 - **`Mission`:** one walkable surface per floor (with the stairs going up from
   it), the landing where two floors' surfaces meet, and plans in legs with
   robot-navigation's `TerrainAstar` (or `TerrainSpaceTimeAstar` around
@@ -142,17 +174,47 @@ cargo run --release --example two_robots -- data/house.ply data/house.json \
     data/example-robot-data two_robots.gif
 ```
 
+## Replanning and the lift
+
+- **Replanning** (`examples/replan.rs`): the house as above, doors split
+  out, and no arm. The map has the bedroom door open; at 17.5 s the robot
+  is within 2.5 m and sees it shut. The first floor is regrown with the
+  door closed, the nearest bedroom is shut in (skipped), and the robot goes
+  to the other bedroom upstairs: there at 25.0 s instead of 23.2 s. A
+  navigator given the first bedroom's coordinates stops at the door at
+  19.7 s with no path; the grey robot acts out Nav2's default recoveries
+  (spin, back up, wait) and fails.
+- **Lift** (`examples/lift.rs`): HM3D minival scene `00803-k1cupFYWXJ6`
+  (needs a Matterport token), a stairwell and lift lobby over eight
+  levels. Levels under 8 m² are half landings, not floors; the lift serves
+  floors 1 to 5. From the first floor: 3.7 s to the lift, the car comes up
+  from the ground floor (doors open at 11.8 s), rides 13.9 m and is out at
+  33.7 s. The stairs here turn at half landings, which the stairs planner
+  does not join yet, so the stairs give no plan.
+
+```bash
+cargo run --release --example replan -- data/house_static_d.ply \
+    data/house_objects_d.ply data/house_d.json data/example-robot-data replan.gif
+cargo run --release --example lift -- data/tower.ply data/tower.json \
+    data/example-robot-data lift.gif   # see the example's header for the scan
+cargo run --release --example ask -- data/house.ply data/house.json \
+    "go to the second bedroom upstairs" "take me to the table in the kitchen"
+```
+
 ## Limits
 
 - Rooms are named by simple rules from what is in them; a room with
   nothing telling stays "room".
-- The command grammar is small and fixed: no synonyms, no "the second
-  bedroom"; sequences are lists of commands.
+- The command grammar is small and fixed, though it has ordinals, "in the
+  <room>", "near the <object>", a few synonyms and "then"; anything else
+  does not parse.
 - Opening a door is a scripted arm motion on IK, not a contact
   simulation; the door's hinge side is inferred from the floor it cuts off.
 - Two robots are planned by priority (B around A), not jointly.
 - Stairs are found by the scan's "stairs" annotation, one flight per pair
-  of floors; landings between flights and lifts are not modelled.
+  of floors; stairs that turn at half landings are not joined yet.
+- The lift is a timetable (call, doors, ride), not a shared resource: two
+  robots could both plan to be in the car.
 - Narrow doorways can be closed to the robot by its width and roll limit.
 
 ## License

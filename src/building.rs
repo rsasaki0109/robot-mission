@@ -55,6 +55,15 @@ pub struct Stairs {
     pub upper: usize,
 }
 
+/// Where a lift stops: in front of its door on a floor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LiftStop {
+    /// The floor.
+    pub floor: usize,
+    /// The middle of the door (m).
+    pub door: DVec2,
+}
+
 /// What a command resolved to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TargetKind {
@@ -62,6 +71,9 @@ pub enum TargetKind {
     Room(i64),
     /// An object (by object id).
     Object(u64),
+    /// A floor ("go to the fifth floor"): its lift stop, or its largest
+    /// patch of floor.
+    Floor(usize),
 }
 
 /// A resolved goal: a room or an object on a floor.
@@ -87,6 +99,8 @@ pub struct Building {
     pub rooms: Vec<Room>,
     /// Stairs between floors.
     pub stairs: Vec<Stairs>,
+    /// Where the lift stops, one per floor it serves.
+    pub lift_stops: Vec<LiftStop>,
     /// The catalog it was built from.
     pub objects: Vec<CatalogObject>,
 }
@@ -142,6 +156,12 @@ pub fn floor_name(index: usize) -> String {
         1 => "first floor".into(),
         2 => "second floor".into(),
         3 => "third floor".into(),
+        4 => "fourth floor".into(),
+        5 => "fifth floor".into(),
+        6 => "sixth floor".into(),
+        7 => "seventh floor".into(),
+        8 => "eighth floor".into(),
+        9 => "ninth floor".into(),
         n => format!("floor {n}"),
     }
 }
@@ -175,6 +195,11 @@ impl Building {
                 }
                 _ => levels.push((z * w, w)),
             }
+        }
+        // A floor has at least 8 m² of floor; smaller levels are half
+        // landings between flights of stairs.
+        if levels.iter().any(|(_, w)| *w >= 8.0) {
+            levels.retain(|(_, w)| *w >= 8.0);
         }
         let floors: Vec<Floor> = levels
             .iter()
@@ -235,10 +260,42 @@ impl Building {
                 })
             })
             .collect();
+        // Lift doors: a door is about 2.1 m tall, so its floor is the one
+        // 2.1 m below its top (scan segments of a shaft's doors can run
+        // down the shaft); the doors of one shaft share their place, the
+        // median of theirs.
+        let doors: Vec<&CatalogObject> = catalog
+            .objects
+            .iter()
+            .filter(|o| {
+                let c = o.category.to_ascii_lowercase();
+                c == "elevator door" || c == "lift door" || c == "elevator"
+            })
+            .collect();
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let door_xy = DVec2::new(
+            median(doors.iter().map(|o| 0.5 * (o.min.x + o.max.x)).collect()),
+            median(doors.iter().map(|o| 0.5 * (o.min.y + o.max.y)).collect()),
+        );
+        let mut lift_stops: Vec<LiftStop> = doors
+            .iter()
+            .map(|o| floor_of(o.max.z - 2.1))
+            .filter(|f| (floors[*f].z_m - 0.0).is_finite())
+            .map(|floor| LiftStop {
+                floor,
+                door: door_xy,
+            })
+            .collect();
+        lift_stops.sort_by_key(|s| s.floor);
+        lift_stops.dedup_by_key(|s| s.floor);
         Ok(Self {
             floors,
             rooms,
             stairs,
+            lift_stops,
             objects: catalog.objects.clone(),
         })
     }
@@ -260,6 +317,16 @@ impl Building {
     ///
     /// [`MissionError::NoMatch`] if nothing matches.
     pub fn resolve(&self, command: &Command, from: DVec3) -> Result<Target, MissionError> {
+        self.candidates(command, from)
+            .into_iter()
+            .next()
+            .ok_or_else(|| MissionError::NoMatch(command.target.clone()))
+    }
+
+    /// Every room or object a command names on the floors it allows,
+    /// nearest first (a floor change counts as 10 m).
+    #[must_use]
+    pub fn candidates(&self, command: &Command, from: DVec3) -> Vec<Target> {
         let here = self.floor_of(from.z);
         let allowed = |floor: usize| match command.floor {
             FloorQualifier::Any => true,
@@ -271,6 +338,19 @@ impl Building {
             p.distance(from.truncate()) + 10.0 * (floor as f64 - here as f64).abs()
         };
         let want = command.target.as_str();
+        if want == crate::language::FLOOR_TARGET {
+            return self
+                .floors
+                .iter()
+                .filter(|f| allowed(f.index))
+                .map(|f| Target {
+                    kind: TargetKind::Floor(f.index),
+                    description: format!("the {}", floor_name(f.index)),
+                    floor: f.index,
+                    point: self.floor_point(f.index),
+                })
+                .collect();
+        }
         let rooms = self
             .rooms
             .iter()
@@ -303,11 +383,68 @@ impl Building {
                     },
                 )
             });
-        rooms
-            .chain(objects)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, t)| t)
-            .ok_or_else(|| MissionError::NoMatch(command.target.clone()))
+        let mut all: Vec<(f64, Target)> = rooms.chain(objects).collect();
+        // "in the kitchen": inside a room of that name on the same floor.
+        if let Some(room) = &command.in_room {
+            all.retain(|(_, t)| {
+                self.rooms.iter().any(|r| {
+                    &r.name == room
+                        && r.floor == t.floor
+                        && t.point.x >= r.min.x
+                        && t.point.x <= r.max.x
+                        && t.point.y >= r.min.y
+                        && t.point.y <= r.max.y
+                })
+            });
+        }
+        // "near the desk": ranked by distance to the nearest such object
+        // on the same floor, instead of to the robot.
+        if let Some(anchor) = &command.near {
+            let anchors: Vec<(DVec2, usize)> = self
+                .objects
+                .iter()
+                .filter(|o| o.category.eq_ignore_ascii_case(anchor))
+                .map(|o| (o.centre().truncate(), self.floor_of(o.min.z)))
+                .collect();
+            all = all
+                .into_iter()
+                .filter_map(|(_, t)| {
+                    anchors
+                        .iter()
+                        .filter(|(_, f)| *f == t.floor)
+                        .map(|(p, _)| p.distance(t.point))
+                        .min_by(f64::total_cmp)
+                        .map(|d| (d, t))
+                })
+                .collect();
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let all: Vec<(f64, Target)> = all.into_iter().skip(command.ordinal).collect();
+        all.into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// Where on a floor to go for "the floor": its lift stop, else the
+    /// centre of its largest patch of floor.
+    #[must_use]
+    pub fn floor_point(&self, floor: usize) -> DVec2 {
+        if let Some(stop) = self.lift_stops.iter().find(|s| s.floor == floor) {
+            return stop.door;
+        }
+        let z = self.floors[floor].z_m;
+        self.objects
+            .iter()
+            .filter(|o| is_floor(o) && (o.max.z - z).abs() < 0.3)
+            .max_by(|a, b| {
+                let area = |o: &CatalogObject| (o.max.x - o.min.x) * (o.max.y - o.min.y);
+                area(a).total_cmp(&area(b))
+            })
+            .map_or(DVec2::ZERO, |o| o.centre().truncate())
+    }
+
+    /// The room with this region id.
+    #[must_use]
+    pub fn room(&self, region: i64) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.region == region)
     }
 }
 

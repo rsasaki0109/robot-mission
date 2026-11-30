@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::surface::OFF_SURFACE_M;
 use crate::{
     first_crossing, floor_name, parse_command, Building, Command, Door, Floor, MissionError, Seed,
-    SurfaceGrid, SurfaceParams, Target,
+    SurfaceGrid, SurfaceParams, Target, TargetKind,
 };
 
 /// One floor's walkable surface, with the stairs that go up from it.
@@ -37,6 +37,46 @@ pub struct Leg {
     pub floor: usize,
     /// Timed path, continuing the previous leg's clock.
     pub path: TimedTerrainPath,
+}
+
+/// Legs, lift rides, and the way not taken.
+type Route = (Vec<Leg>, Vec<Ride>, Option<String>);
+
+/// A lift: how fast its car moves, how long its doors take, and where the
+/// car is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lift {
+    /// Car speed (m/s).
+    pub speed_mps: f64,
+    /// Doors opening or closing, and getting in or out (s).
+    pub doors_s: f64,
+    /// The floor the car waits at when called.
+    pub car_floor: usize,
+}
+
+impl Default for Lift {
+    fn default() -> Self {
+        Self {
+            speed_mps: 1.0,
+            doors_s: 4.0,
+            car_floor: 0,
+        }
+    }
+}
+
+/// A ride in the lift on the way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ride {
+    /// From floor.
+    pub from: usize,
+    /// To floor.
+    pub to: usize,
+    /// Called at (s).
+    pub called_s: f64,
+    /// The car's doors open for the robot (s).
+    pub board_s: f64,
+    /// The robot is out on the other floor (s).
+    pub off_s: f64,
 }
 
 /// A stop to open a door on the way.
@@ -65,6 +105,16 @@ pub struct MissionPlan {
     pub legs: Vec<Leg>,
     /// Doors opened on the way.
     pub openings: Vec<Opening>,
+    /// Lift rides on the way.
+    pub rides: Vec<Ride>,
+    /// The way not taken, e.g. "by stairs: 52.3 s" or "by lift: no path".
+    pub alternative: Option<String>,
+    /// Where the command was first given from: floor words ("upstairs")
+    /// are relative to it, also when the plan is redone on the way.
+    pub asked_from: DVec3,
+    /// Closer matches the robot cannot reach, and why: e.g. "the bedroom on
+    /// the first floor (shut in)".
+    pub skipped: Vec<String>,
 }
 
 impl MissionPlan {
@@ -222,6 +272,8 @@ pub struct Mission {
     pub params: SurfaceParams,
     /// The robot, as a ground vehicle.
     pub vehicle: TerrainVehicle,
+    /// The building's lift, if it has lift stops.
+    pub lift: Lift,
     /// The planner for each leg.
     pub planner: TerrainSpaceTimeAstar,
 }
@@ -427,6 +479,7 @@ impl Mission {
             grid: (origin, nx, ny),
             params: *params,
             vehicle,
+            lift: Lift::default(),
             planner: TerrainSpaceTimeAstar {
                 wait_s: 0.5,
                 time_bucket_s: 0.5,
@@ -463,6 +516,31 @@ impl Mission {
         let (origin, nx, ny) = self.grid;
         let grid = SurfaceGrid::new(splats, origin, nx, ny, &self.params);
         grow_level(&self.building, &grid, &self.building.floors[floor])
+    }
+
+    /// A reachable point for `target`: inside the room (shrunk by 0.2 m),
+    /// or within 1 m of the object; `None` if the robot cannot get there.
+    #[must_use]
+    pub fn reachable_goal(&self, target: &Target) -> Option<DVec2> {
+        let p = self.nearest_walkable(target.floor, target.point)?;
+        let ok = match &target.kind {
+            TargetKind::Room(region) => self.building.room(*region).is_some_and(|r| {
+                p.x > r.min.x + 0.2
+                    && p.x < r.max.x - 0.2
+                    && p.y > r.min.y + 0.2
+                    && p.y < r.max.y - 0.2
+            }),
+            TargetKind::Object(_) => p.distance(target.point) < 1.0,
+            TargetKind::Floor(_) => p.distance(target.point) < 2.0,
+        };
+        ok.then_some(p)
+    }
+
+    /// Replaces a floor's level, e.g. after the robot found a door shut
+    /// ([`Mission::regrow`] with the door's splats moved).
+    pub fn set_level(&mut self, level: Level) {
+        let floor = level.floor;
+        self.levels[floor] = level;
     }
 
     /// Cells of `floor`'s level a robot can reach from its seed without
@@ -624,10 +702,183 @@ impl Mission {
         forecast: &ForecastSet,
     ) -> Result<MissionPlan, MissionError> {
         let command = parse_command(text)?;
-        let target = self.building.resolve(&command, start)?;
-        let goal = self
-            .nearest_walkable(target.floor, target.point)
-            .ok_or_else(|| MissionError::NoMatch("no walkable point near the target".into()))?;
+        self.plan_command(command, start, start, start_t_s, forecast)
+    }
+
+    /// Plans `previous`'s command again from where the robot is now, e.g.
+    /// after it found the world not as the map said ([`Mission::set_level`]).
+    /// Floor words keep their meaning from where the command was given.
+    ///
+    /// # Errors
+    ///
+    /// Match or planning errors.
+    pub fn replan(
+        &self,
+        previous: &MissionPlan,
+        at: DVec3,
+        t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<MissionPlan, MissionError> {
+        self.plan_command(
+            previous.command.clone(),
+            previous.asked_from,
+            at,
+            t_s,
+            forecast,
+        )
+    }
+
+    fn plan_command(
+        &self,
+        command: Command,
+        asked_from: DVec3,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<MissionPlan, MissionError> {
+        let mut skipped = Vec::new();
+        let mut last_err = None;
+        for target in self.building.candidates(&command, asked_from) {
+            let Some(goal) = self.reachable_goal(&target) else {
+                skipped.push(format!("{} (shut in)", target.description));
+                continue;
+            };
+            match self.plan_to(&target, goal, start, start_t_s, forecast) {
+                Ok((legs, rides, alternative)) => {
+                    return Ok(MissionPlan {
+                        command,
+                        target,
+                        legs,
+                        openings: Vec::new(),
+                        rides,
+                        alternative,
+                        asked_from,
+                        skipped,
+                    })
+                }
+                Err(e) => {
+                    skipped.push(format!("{} (no path)", target.description));
+                    last_err = Some(e);
+                }
+            }
+        }
+        Err(last_err
+            .unwrap_or_else(|| MissionError::NoMatch(format!("no reachable {}", command.target))))
+    }
+
+    /// The legs from `start` to `goal` (a point for `target`), floor by
+    /// floor through the landings.
+    fn plan_to(
+        &self,
+        target: &Target,
+        goal: DVec2,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<Route, MissionError> {
+        let by_lift = self.lift_legs(target, goal, start, start_t_s, forecast);
+        let by_stairs = self
+            .stairs_legs(target, goal, start, start_t_s, forecast)
+            .map(|l| (l, Vec::new()));
+        let end = |r: &(Vec<Leg>, Vec<Ride>)| {
+            r.0.last()
+                .and_then(|l| l.path.times_s.last().copied())
+                .unwrap_or(f64::INFINITY)
+        };
+        match (by_lift, by_stairs) {
+            (Ok(l), Ok(s)) => {
+                if end(&l) <= end(&s) {
+                    Ok((l.0, l.1, Some(format!("by stairs: {:.1} s", end(&s)))))
+                } else {
+                    Ok((s.0, s.1, Some(format!("by lift: {:.1} s", end(&l)))))
+                }
+            }
+            (Ok(l), Err(e)) => Ok((l.0, l.1, Some(format!("by stairs: {e}")))),
+            (Err(_), s) => s.map(|(a, b)| (a, b, None)),
+        }
+    }
+
+    /// By lift: to the lift stop on this floor, the ride (waiting for the
+    /// car, the doors, the trip), and on from the stop on the goal's floor.
+    fn lift_legs(
+        &self,
+        target: &Target,
+        goal: DVec2,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<(Vec<Leg>, Vec<Ride>), MissionError> {
+        let from = self.building.floor_of(start.z);
+        let none = || MissionError::NoPlan("no lift between these floors".into());
+        if from == target.floor {
+            return Err(none());
+        }
+        let stop = |f: usize| {
+            self.building
+                .lift_stops
+                .iter()
+                .find(|s| s.floor == f)
+                .and_then(|s| self.nearest_walkable(f, s.door))
+        };
+        let (a, b) = (
+            stop(from).ok_or_else(none)?,
+            stop(target.floor).ok_or_else(none)?,
+        );
+        let z = |f: usize| self.building.floors[f].z_m;
+        let walk = self.leg(from, start.truncate(), a, start_t_s, forecast)?;
+        let called = *walk.times_s.last().unwrap_or(&start_t_s);
+        let lift = &self.lift;
+        let board = called + (z(lift.car_floor) - z(from)).abs() / lift.speed_mps + lift.doors_s;
+        let off = board + (z(target.floor) - z(from)).abs() / lift.speed_mps + 2.0 * lift.doors_s;
+        let pa = a.extend(walk.points.last().map_or(z(from), |p| p.z));
+        let pb = b.extend(
+            self.levels[target.floor]
+                .field
+                .height_at(b)
+                .unwrap_or(z(target.floor)),
+        );
+        let ride = TimedTerrainPath {
+            points: vec![pa, pa, pb],
+            times_s: vec![called, board, off],
+        };
+        let on = self.leg(target.floor, b, goal, off, forecast)?;
+        Ok((
+            vec![
+                Leg {
+                    description: "to the lift".into(),
+                    floor: from,
+                    path: walk,
+                },
+                Leg {
+                    description: format!("lift to the {}", floor_name(target.floor)),
+                    floor: target.floor,
+                    path: ride,
+                },
+                Leg {
+                    description: format!("to {}", target.description),
+                    floor: target.floor,
+                    path: on,
+                },
+            ],
+            vec![Ride {
+                from,
+                to: target.floor,
+                called_s: called,
+                board_s: board,
+                off_s: off,
+            }],
+        ))
+    }
+
+    /// By stairs, floor by floor through the landings.
+    fn stairs_legs(
+        &self,
+        target: &Target,
+        goal: DVec2,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<Vec<Leg>, MissionError> {
         let mut floor = self.building.floor_of(start.z);
         let mut at = start.truncate();
         let mut t = start_t_s;
@@ -702,12 +953,26 @@ impl Mission {
             });
             let _ = i;
         }
-        Ok(MissionPlan {
-            command,
-            target,
-            legs,
-            openings: Vec::new(),
-        })
+        Ok(legs)
+    }
+
+    /// Plans "go to the kitchen, then the bedroom upstairs": the text split
+    /// by [`split_sequence`](crate::split_sequence), then
+    /// [`Mission::plan_sequence`].
+    ///
+    /// # Errors
+    ///
+    /// The first step's parse, match or planning error.
+    pub fn plan_text(
+        &self,
+        text: &str,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<Vec<MissionPlan>, MissionError> {
+        let steps = crate::split_sequence(text);
+        let refs: Vec<&str> = steps.iter().map(String::as_str).collect();
+        self.plan_sequence(&refs, start, start_t_s, forecast)
     }
 
     /// Plans several commands one after another ("go to the kitchen", then
