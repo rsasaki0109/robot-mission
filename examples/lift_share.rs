@@ -152,16 +152,36 @@ fn camera() -> Camera {
     )
 }
 
-/// Where a robot is: walking, or in the car (riding with A's timetable).
-fn place(mission: &Mission, plan: &MissionPlan, shaft: DVec2, t: f64) -> (DVec3, bool) {
-    let in_car = plan
-        .rides
-        .first()
-        .is_some_and(|r| t > r.board_s - 1.0 && t < r.off_s - 1.0);
-    if in_car {
-        (shaft.extend(car_z(mission, plan, t)), true)
+/// Where a robot is at `t`, and the floor height to stand it on when that
+/// is the car's (or a lift lobby's, walking in or out): it walks into the
+/// car while the doors are open, rides, and walks out while they open on
+/// the other floor.
+fn place(mission: &Mission, plan: &MissionPlan, shaft: DVec2, t: f64) -> (DVec3, Option<f64>) {
+    let walking = |t: f64| plan.position_at(t).map_or(DVec3::ZERO, |p| p.0);
+    let Some(r) = plan.rides.first() else {
+        return (walking(t), None);
+    };
+    let d = mission.lift.doors_s;
+    let z = |f: usize| mission.building.floors[f].z_m;
+    let smooth = |u: f64| {
+        let u = u.clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    let (on, off) = (walking(r.board_s - d - 1e-6), walking(r.off_s + 1e-6));
+    if t < r.board_s - d || t > r.off_s {
+        (walking(t), None)
+    } else if t < r.board_s {
+        let u = smooth((t - (r.board_s - d)) / d);
+        (
+            on.truncate().lerp(shaft, u).extend(z(r.from)),
+            Some(z(r.from)),
+        )
+    } else if t < r.off_s - d {
+        let cz = car_z(mission, plan, t);
+        (shaft.extend(cz), Some(cz))
     } else {
-        (plan.position_at(t).map_or(DVec3::ZERO, |p| p.0), false)
+        let u = smooth((t - (r.off_s - d)) / d);
+        (shaft.lerp(off.truncate(), u).extend(z(r.to)), Some(z(r.to)))
     }
 }
 
@@ -227,15 +247,18 @@ fn draw_frame(
         }
     }
     for plan in [alone, a, b] {
-        let (at, in_car) = place(mission, plan, shaft, t);
+        let (at, stand) = place(mission, plan, shaft, t);
         let next = place(mission, plan, shaft, t + 0.3).0;
         let prev = place(mission, plan, shaft, (t - 0.3).max(0.0)).0;
-        let moving = !in_car && next.truncate().distance(prev.truncate()) > 0.02;
-        let heading = if in_car {
-            DVec2::Y
-        } else {
-            (next - prev).truncate()
-        };
+        let moving = next.truncate().distance(prev.truncate()) > 0.02;
+        let mut heading = (next - prev).truncate();
+        if heading.length() < 0.02 {
+            heading = if stand.is_some() {
+                DVec2::Y
+            } else {
+                DVec2::NEG_Y
+            };
+        }
         let leg = plan.position_at(t).map_or(0, |p| p.1);
         let field = &mission.levels[plan.legs[leg].floor].field;
         draw_go2(
@@ -247,7 +270,7 @@ fn draw_frame(
             heading,
             t * 0.7 / 0.32 * std::f64::consts::TAU,
             moving,
-            if in_car { Some(at.z) } else { None },
+            stand,
         );
     }
     let mode = |p: &MissionPlan| {

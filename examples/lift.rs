@@ -148,6 +148,39 @@ fn car_z(mission: &Mission, plan: &MissionPlan, t: f64) -> f64 {
     }
 }
 
+/// Where a robot is at `t`, and the floor height to stand it on when that
+/// is the car's (or a lift lobby's, walking in or out): it walks into the
+/// car while the doors are open, rides, and walks out while they open on
+/// the other floor.
+fn place(mission: &Mission, plan: &MissionPlan, shaft: DVec2, t: f64) -> (DVec3, Option<f64>) {
+    let walking = |t: f64| plan.position_at(t).map_or(DVec3::ZERO, |p| p.0);
+    let Some(r) = plan.rides.first() else {
+        return (walking(t), None);
+    };
+    let d = mission.lift.doors_s;
+    let z = |f: usize| mission.building.floors[f].z_m;
+    let smooth = |u: f64| {
+        let u = u.clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    let (on, off) = (walking(r.board_s - d - 1e-6), walking(r.off_s + 1e-6));
+    if t < r.board_s - d || t > r.off_s {
+        (walking(t), None)
+    } else if t < r.board_s {
+        let u = smooth((t - (r.board_s - d)) / d);
+        (
+            on.truncate().lerp(shaft, u).extend(z(r.from)),
+            Some(z(r.from)),
+        )
+    } else if t < r.off_s - d {
+        let cz = car_z(mission, plan, t);
+        (shaft.extend(cz), Some(cz))
+    } else {
+        let u = smooth((t - (r.off_s - d)) / d);
+        (shaft.lerp(off.truncate(), u).extend(z(r.to)), Some(z(r.to)))
+    }
+}
+
 /// A camera at the robot's height (or the car's), looking into the cut
 /// building from the south-east.
 fn camera(z: f64) -> Camera {
@@ -176,14 +209,13 @@ fn draw_frame(
     t: f64,
 ) -> Vec<u8> {
     // Follow the robot's height (the car's while it rides), smoothly.
-    let follow = |t: f64| {
-        let ride = plan.rides.first();
-        if ride.is_some_and(|r| t > r.board_s - 1.0 && t < r.off_s - 1.0) {
-            car_z(mission, plan, t)
-        } else {
-            plan.position_at(t).map_or(0.0, |p| p.0.z)
-        }
-    };
+    let door = mission
+        .building
+        .lift_stops
+        .first()
+        .map_or(DVec2::ZERO, |s| s.door);
+    let shaft_at = door - DVec2::new(0.0, CAR.y + 0.1);
+    let follow = |t: f64| place(mission, plan, shaft_at, t).0.z;
     let cz_cam = (0..=10)
         .map(|k| follow(t - 1.0 + 0.2 * f64::from(k)))
         .sum::<f64>()
@@ -256,21 +288,21 @@ fn draw_frame(
             );
         }
     }
-    // The robot: walking, or in the car.
-    let (mut at, leg) = plan.position_at(t).expect("plan");
+    // The robot: walking, getting in or out, or in the car.
     let ride = plan.rides.first();
-    let in_car = ride.is_some_and(|r| t > r.board_s - 1.0 && t < r.off_s - 1.0);
-    if in_car {
-        at = shaft.extend(cz);
+    let (at, stand) = place(mission, plan, shaft, t);
+    let next = place(mission, plan, shaft, t + 0.3).0;
+    let prev = place(mission, plan, shaft, (t - 0.3).max(0.0)).0;
+    let moving = next.truncate().distance(prev.truncate()) > 0.02;
+    let mut heading = (next - prev).truncate();
+    if heading.length() < 0.02 {
+        heading = if stand.is_some() {
+            DVec2::Y
+        } else {
+            DVec2::NEG_Y
+        };
     }
-    let ahead = plan.position_at(t + 0.3).map_or(at, |p| p.0);
-    let behind = plan.position_at((t - 0.3).max(0.0)).map_or(at, |p| p.0);
-    let moving = ahead.truncate().distance(behind.truncate()) > 0.02 && !in_car;
-    let heading = if in_car {
-        DVec2::Y
-    } else {
-        (ahead - behind).truncate()
-    };
+    let leg = plan.position_at(t).map_or(0, |p| p.1);
     let field = &mission.levels[plan.legs[leg].floor].field;
     draw_go2(
         &mut cv,
@@ -281,7 +313,7 @@ fn draw_frame(
         heading,
         t * 0.7 / 0.32 * std::f64::consts::TAU,
         moving,
-        if in_car { Some(at.z) } else { None },
+        stand,
     );
     // Panel.
     cv.panel(6, 6, 468, 50);
