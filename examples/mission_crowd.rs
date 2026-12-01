@@ -281,7 +281,11 @@ fn run(
                 if diag {
                     eprintln!("DIAG init {method}: {e}");
                 }
-                return None;
+                // No plan around the people at the start: it sets off on
+                // one without them (and, replanning, finds one as they move).
+                mission
+                    .plan(command, start, 0.0, &ForecastSet::empty(0.0))
+                    .ok()?
             }
         };
     let mut out = Outcome {
