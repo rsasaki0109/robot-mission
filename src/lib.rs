@@ -33,6 +33,10 @@
 //!   the goal on the next, each with robot-navigation's
 //!   [`robot_navigation::TerrainSpaceTimeAstar`].
 
+// The `ros2` feature is for examples/ros2_node.rs.
+#[cfg(feature = "ros2")]
+use ros2_client as _;
+
 mod building;
 mod catalog;
 mod door;

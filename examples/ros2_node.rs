@@ -35,7 +35,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use glam::{DVec2, DVec3};
 use robot_foresight::ForecastSet;
-use robot_mission::llm::{parse_steps, Step, Vocabulary};
+use robot_mission::llm::Step;
+#[cfg(not(feature = "llm"))]
+use robot_mission::llm::{parse_steps, Vocabulary};
 use robot_mission::{Building, Catalog, Mission, MissionError, SurfaceParams};
 use robot_navigation::{SplatScene, TerrainVehicle};
 use ros2_client::builtin_interfaces::Time;
@@ -95,6 +97,9 @@ struct Path {
 /// `std_msgs/String`: a struct of one string is laid out as the string.
 type RosString = String;
 
+/// Timed points, and one status line per step.
+type Planned = (Vec<(f64, DVec3)>, Vec<String>);
+
 const FRAME: &str = "map";
 const HANDLE_S: f64 = 3.0;
 
@@ -144,11 +149,7 @@ fn stamp(t_s: f64) -> Time {
 
 /// Timed points of every step, in plan time from 0, and one status line
 /// per step.
-fn plan_steps(
-    mission: &Mission,
-    steps: Vec<Step>,
-    start: DVec3,
-) -> Result<(Vec<(f64, DVec3)>, Vec<String>), MissionError> {
+fn plan_steps(mission: &Mission, steps: Vec<Step>, start: DVec3) -> Result<Planned, MissionError> {
     let forecast = ForecastSet::empty(0.0);
     let (mut at, mut t) = (start, 0.0);
     let (mut points, mut lines) = (Vec::new(), Vec::new());
