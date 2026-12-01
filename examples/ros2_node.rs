@@ -24,7 +24,7 @@
 //!     data/house.ply data/house.json
 //! # elsewhere, with ROS 2:
 //! ros2 topic echo /mission/status
-//! ros2 topic pub --once /mission/command std_msgs/msg/String \
+//! ros2 topic pub --times 1 -w 1 /mission/command std_msgs/msg/String \
 //!     "{data: 'bring me the book from upstairs'}"
 //! # without ROS 2: the node talks to a second node in the same process
 //! cargo run --release --example ros2_node --features ros2 -- \

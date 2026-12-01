@@ -273,9 +273,13 @@ cargo run --release --example ask -- data/house.ply data/house.json \
 
 - Rooms are named by simple rules from what is in them; a room with
   nothing telling stays "room".
-- The ROS 2 node has been run against itself over DDS (`--self-test`),
-  not yet against a ROS 2 installation; the message layouts are ROS 2's
-  (`std_msgs/String`, `nav_msgs/Path`), written out by hand.
+- The ROS 2 node has been checked against ROS 2 Jazzy (Fast DDS) on
+  Ubuntu 24.04: `ros2 topic list -t` shows its topics with their types,
+  `ros2 topic pub` and an `rclpy` node send it commands, and an `rclpy`
+  subscriber reads the whole `nav_msgs/Path` (287 poses to the bedroom
+  upstairs, frame `map`, stamps in order, z from the ground floor to the
+  first). It has not driven a robot through Nav2: a follower that reads
+  the stamps (or ignores them) is the robot's side.
 - The language model only chooses words; it does not plan. Its answers
   are not deterministic, and the tests do not call it (they check the
   request it would get and how an answer is read and checked).
