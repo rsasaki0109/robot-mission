@@ -12,7 +12,8 @@
 //!   random spot; it may cross floors by the stairs.
 //! - **Ways to carry it out, same mission planner:**
 //!   - `once`: one plan, on a constant-velocity forecast of the people at
-//!     the start (from 3.2 s of watching them), followed to the end;
+//!     the start (from 3.2 s of watching them, 6 s ahead), followed to the
+//!     end;
 //!   - `replan`: the same, planned again every second from where it is, on
 //!     a fresh forecast (`Mission::replan`; not while on the stairs);
 //!   - `still`: replanned every second, with the people where they are,
@@ -42,6 +43,10 @@ const DT_S: f64 = 0.1;
 const REPLAN_S: f64 = 1.0;
 const MAX_S: f64 = 90.0;
 const COLLIDE_M: f64 = 0.5;
+/// How far ahead people are forecast (s), as in the THÖR benchmark: a
+/// straight line much longer than that runs through the house's walls, and
+/// its growing uncertainty fills the corridors.
+const FORECAST_S: f64 = 6.0;
 const COMMANDS: [&str; 6] = [
     "go to the bedroom upstairs",
     "go to the kitchen",
@@ -242,7 +247,7 @@ fn forecast(people: &[Person], t: f64, still: bool) -> ForecastSet {
         sigma0_m: 0.05,
         sigma_growth_mps: if still { 0.0 } else { 0.15 },
     };
-    let mut set = f.forecast(&tracks, t, 12.0).expect("forecast");
+    let mut set = f.forecast(&tracks, t, FORECAST_S).expect("forecast");
     for a in &mut set.agents {
         a.half_height_m = 0.9;
     }
