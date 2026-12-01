@@ -22,12 +22,12 @@
 //! ```
 
 use glam::{DAffine3, DMat3, DMat4, DQuat, DVec2, DVec3};
-use robot_foresight::ForecastSet;
+use robot_foresight::{AgentTrack, ForecastSet, Forecaster, TimedState};
 use robot_manipulation::{DhParams, RevoluteJoint, SerialChain};
 use robot_mission::{
     floor_name, Building, Catalog, CatalogObject, ErrandPlan, Mission, MissionPlan, SurfaceParams,
 };
-use robot_navigation::{HeightField, Splat, SplatScene, TerrainVehicle};
+use robot_navigation::{HeightField, RouteForecaster, Splat, SplatScene, TerrainVehicle};
 
 #[path = "support/urdf.rs"]
 mod urdf;
@@ -42,6 +42,82 @@ const ORIGIN: DVec2 = DVec2::new(-12.2, -9.6);
 const NX: usize = 296;
 const NY: usize = 224;
 const START: DVec3 = DVec3::new(-3.5, -2.0, 0.0);
+/// With `--person`: asked from the living room, by the foot of the stairs,
+/// while someone comes down them (as in `examples/door_upstairs.rs`).
+/// The way back is planned on the same forecast, made at the start; its
+/// uncertainty has grown large by then where the person sits down, so the
+/// hand-over is a little away from there.
+const START_BY_STAIRS: DVec3 = DVec3::new(-7.4, -5.2, 0.0);
+/// That person's way down the stairs and into the living room:
+/// `(t s, x m, y m)`; on the first floor until 2.3 s.
+const STAIRS_PERSON: &[(f64, f64, f64)] = &[
+    (-3.0, -3.9, -4.3),
+    (0.0, -5.2, -4.35),
+    (1.5, -5.95, -4.55),
+    (2.3, -6.15, -4.9),
+    (10.5, -6.2, -7.95),
+    (12.0, -6.9, -8.2),
+    (16.0, -9.6, -7.6),
+    (60.0, -9.7, -7.5),
+];
+
+fn stairs_person_at(t: f64) -> DVec2 {
+    let w = STAIRS_PERSON
+        .windows(2)
+        .find(|w| t <= w[1].0)
+        .unwrap_or(&STAIRS_PERSON[STAIRS_PERSON.len() - 2..]);
+    let u = ((t - w[0].0) / (w[1].0 - w[0].0)).clamp(0.0, 1.0);
+    DVec2::new(w[0].1, w[0].2).lerp(DVec2::new(w[1].1, w[1].2), u)
+}
+
+/// The ground under the person at `t`.
+fn stairs_person_z(mission: &Mission, t: f64, p: DVec2) -> f64 {
+    if t < 2.3 {
+        mission.building.floors[1].z_m
+    } else {
+        mission.levels[0].field.height_at(p).unwrap_or(0.0)
+    }
+}
+
+/// Their forecast as the robot plans: along their way down
+/// (`RouteForecaster`), from 3.2 s of having watched them.
+fn stairs_person_forecast(mission: &Mission) -> ForecastSet {
+    let at =
+        |t: f64| stairs_person_at(t).extend(stairs_person_z(mission, t, stairs_person_at(t)) + 0.9);
+    let route: Vec<DVec3> = (0..=200).map(|j| at(0.1 * f64::from(j))).collect();
+    let track = AgentTrack {
+        agent_id: 0,
+        radius_m: 0.25,
+        history: (0..8)
+            .rev()
+            .map(|k| {
+                let t = -0.4 * f64::from(k);
+                TimedState {
+                    t_s: t,
+                    position_m: at(t),
+                    velocity_mps: DVec3::ZERO,
+                }
+            })
+            .collect(),
+    };
+    let forecaster = RouteForecaster {
+        sigma_growth_mps: 0.02,
+        ..RouteForecaster::new(vec![route])
+    };
+    let mut forecast = forecaster.forecast(&[track], 0.0, 24.0).expect("forecast");
+    for a in &mut forecast.agents {
+        a.half_height_m = 0.9;
+    }
+    forecast
+}
+
+const OTHER: Look = Look {
+    shirt: [0.55, 0.3, 0.6],
+    trousers: [0.35, 0.3, 0.25],
+    skin: [0.9, 0.72, 0.6],
+    hair: [0.45, 0.25, 0.12],
+    height_m: 1.62,
+};
 /// Head room shown above the floor the robot is on (m).
 const CUT_M: f64 = 1.5;
 /// Picking the item up, and handing it over (s).
@@ -498,6 +574,8 @@ fn draw_frame(
     text: &str,
     t: f64,
     dir: DVec2,
+    stairs_person: bool,
+    ignoring: Option<&ErrandPlan>,
 ) -> Vec<u8> {
     let plan = whole(errand);
     let cam = camera(mission, errand, &plan, t, dir);
@@ -573,6 +651,38 @@ fn draw_frame(
             cv.line(&cam, corner(u), corner(v), c, c, 0.9, 2);
         }
     }
+    // Someone coming down the stairs.
+    if stairs_person {
+        let p = stairs_person_at(t);
+        let pv = (stairs_person_at(t + 0.2) - stairs_person_at((t - 0.2).max(0.0))) / 0.4;
+        let walked: f64 = (0..(t / 0.1) as usize)
+            .map(|j| {
+                stairs_person_at(0.1 * j as f64).distance(stairs_person_at(0.1 * (j + 1) as f64))
+            })
+            .sum();
+        draw_person(
+            &mut cv,
+            &cam,
+            p,
+            if pv.length() > 1e-3 { pv } else { DVec2::NEG_X },
+            walked,
+            pv.length(),
+            OTHER,
+            stairs_person_z(mission, t, p),
+        );
+    }
+    // The same errand planned without the person: where it would be.
+    if let Some(ghost) = ignoring {
+        let g = whole(ghost);
+        if let Some((p, _)) = g.position_at(t).filter(|_| t < ghost.pick_s.0) {
+            if (p.z - at.z).abs() < 1.5 {
+                cv.solid_ball(&cam, p + DVec3::Z * 0.3, 0.12, [0.6; 3]);
+                if let Some((x, y, _)) = cam.project(p + DVec3::Z * 0.3) {
+                    cv.text(x as i64 + 12, y as i64 - 7, "NO FORECAST", [0.8; 3]);
+                }
+            }
+        }
+    }
     // Whoever asked, where they asked.
     let (foot, _) = person(mission, &plan, errand.drop_s.0);
     let you_floor = mission.building.floor_of(START.z);
@@ -599,7 +709,13 @@ fn draw_frame(
     // Panel: the command, and the step.
     let thing = errand.fetch.target.description.to_ascii_uppercase();
     let thing = thing.split(" ON ").next().unwrap_or(&thing).to_string();
-    let step = if t < errand.pick_s.0 {
+    let waiting = stairs_person
+        && t < errand.pick_s.0
+        && !moving
+        && stairs_person_at(t).distance(at.truncate()) < 4.0;
+    let step = if waiting {
+        "1/4 WAITING: SOMEONE ON THE STAIRS".to_string()
+    } else if t < errand.pick_s.0 {
         format!(
             "1/4 TO {thing}, {}",
             floor_name(errand.fetch.target.floor).to_ascii_uppercase()
@@ -648,9 +764,16 @@ fn main() {
         eprintln!("usage: errand HOUSE.ply HOUSE.json EXAMPLE_ROBOT_DATA OUT.gif [ERRAND]");
         std::process::exit(2);
     }
+    let stairs_person = args.iter().any(|a| a == "--person");
     let text = args
         .get(5)
+        .filter(|a| !a.starts_with("--"))
         .map_or("bring me the book from upstairs", String::as_str);
+    let start = if stairs_person {
+        START_BY_STAIRS
+    } else {
+        START
+    };
     let scene = SplatScene::from_ply_path(&args[1]).expect("splats");
     let catalog =
         Catalog::from_json(&std::fs::read_to_string(&args[2]).expect("catalog")).expect("json");
@@ -672,9 +795,27 @@ fn main() {
         vehicle,
     )
     .expect("mission");
+    let forecast = if stairs_person {
+        stairs_person_forecast(&mission)
+    } else {
+        ForecastSet::empty(0.0)
+    };
     let errand = mission
-        .plan_errand(text, START, 0.0, &ForecastSet::empty(0.0), HANDLE_S)
+        .plan_errand(text, start, 0.0, &forecast, HANDLE_S)
         .expect("errand");
+    // Without the person, for comparison.
+    let ignoring = stairs_person.then(|| {
+        mission
+            .plan_errand(text, start, 0.0, &ForecastSet::empty(0.0), HANDLE_S)
+            .expect("errand")
+    });
+    if let Some(g) = &ignoring {
+        println!(
+            "ignoring the person: there {:.1} s, done {:.1} s",
+            g.fetch.end_s(),
+            g.end_s()
+        );
+    }
     let id = errand.item().expect("an object");
     let item = mission
         .building
@@ -716,7 +857,17 @@ fn main() {
     let dirs = camera_dirs(&whole(&errand), &times);
     let frame = |k: usize| {
         draw_frame(
-            &house, &book, &item, &robot, &mission, &errand, text, times[k], dirs[k],
+            &house,
+            &book,
+            &item,
+            &robot,
+            &mission,
+            &errand,
+            text,
+            times[k],
+            dirs[k],
+            stairs_person,
+            ignoring.as_ref(),
         )
     };
     // How close the gripper gets to the item, and to the person's hand.

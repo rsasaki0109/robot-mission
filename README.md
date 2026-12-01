@@ -61,6 +61,19 @@ shelf and books on a high shelf "book"), the arm takes it off the shelf
 and folds it onto the robot's back, back down the stairs, and the arm
 holds it out to whoever asked. 65 s.</td>
 </tr>
+<tr>
+<td><img src="docs/media/errand_person.gif" width="100%" alt="On the way to fetch a book upstairs, the Go2 waits at the foot of the stairs while a person comes down, then climbs, fetches the book and hands it over"></td>
+<td></td>
+</tr>
+<tr>
+<td><b>An errand around a person.</b> The same errand from the living
+room, while someone comes down the stairs. The robot plans the errand
+on their forecast, waits by the foot of the stairs until they are down,
+then climbs: the book at 34.7 s instead of 22.2 s, done in 63.1 s
+instead of 50.2 s. Planned without the forecast (grey, "no forecast"),
+it would be on the stairs with them.</td>
+<td></td>
+</tr>
 </table>
 
 A navigator plans between coordinates on one map. A costmap navigator such
@@ -246,6 +259,13 @@ cargo run --release --example two_robots -- data/house.ply data/house.json \
   position IK, folds onto the robot's back with it, and at the end holds it
   out at hand height to the person, who stands on open floor beside where
   the robot stops. The book's own splats move with the gripper.
+- **Errand around a person** (`examples/errand.rs --person`): asked from
+  the living room by the stairs while the person of `door_upstairs.rs`
+  comes down them, forecast along their way (`RouteForecaster`). The way
+  back is planned on the same forecast, made at the start; by then its
+  uncertainty has grown large where the person sits down, so the robot
+  is asked from a spot a little away from there (planning the way back on
+  a fresh forecast, as a robot would, is not done here).
 - **One lift, two robots** (`examples/lift_share.rs`): A, "take the lift
   to the fifth floor", books the car (`Mission::book_lift`); B, two
   seconds later, "go to the second floor". With the car taken until 33.5 s
@@ -262,6 +282,8 @@ cargo run --release --example lift_share -- data/tower.ply data/tower.json \
     data/example-robot-data lift_share.gif
 cargo run --release --example errand -- data/house.ply data/house.json \
     data/example-robot-data errand.gif "bring me the book from upstairs"
+cargo run --release --example errand -- data/house.ply data/house.json \
+    data/example-robot-data errand_person.gif --person
 cargo run --release --example ros2_node --features ros2 -- \
     data/house.ply data/house.json   # --self-test: talk to itself over DDS
 cargo run --release --example ask -- data/house.ply data/house.json \
