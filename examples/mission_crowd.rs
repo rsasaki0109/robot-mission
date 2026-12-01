@@ -216,14 +216,13 @@ impl Person {
     }
 }
 
-/// The people as the robot sees them at `t`: 3.2 s of observations every
-/// 0.4 s; with `still`, all at where they are now.
-fn forecast(people: &[Person], t: f64, still: bool) -> ForecastSet {
-    let tracks: Vec<AgentTrack> = people
-        .iter()
-        .enumerate()
-        .map(|(id, p)| {
-            let now = p.position(t);
+/// The people as the robot sees them at `t` (`seen(i, t)`: where person
+/// `i` was at `t`): 3.2 s of observations every 0.4 s; with `still`, all
+/// at where they are now.
+fn forecast(n: usize, seen: &dyn Fn(usize, f64) -> DVec3, t: f64, still: bool) -> ForecastSet {
+    let tracks: Vec<AgentTrack> = (0..n)
+        .map(|id| {
+            let now = seen(id, t);
             AgentTrack {
                 agent_id: id as u64,
                 radius_m: 0.25,
@@ -231,7 +230,7 @@ fn forecast(people: &[Person], t: f64, still: bool) -> ForecastSet {
                     .rev()
                     .map(|k| {
                         let tt = t - 0.4 * f64::from(k);
-                        let at = if still { now } else { p.position(tt) };
+                        let at = if still { now } else { seen(id, tt) };
                         TimedState {
                             t_s: tt,
                             position_m: at + DVec3::Z * 0.9,
@@ -254,6 +253,90 @@ fn forecast(people: &[Person], t: f64, still: bool) -> ForecastSet {
     set
 }
 
+/// How the people and the robot behave beyond their plans.
+#[derive(Clone, Copy, Debug, Default)]
+struct Opts {
+    /// People step aside from the robot: pushed by a social force
+    /// (Helbing and Molnár 1995, as in robot-stack's THÖR benchmark) and
+    /// pulled back onto their walk by a critically damped spring.
+    react: bool,
+    /// When no safe plan is found, the robot stops where it is and tries
+    /// again (for up to `WAIT_MAX_S`, then goes on with its old plan).
+    wait: bool,
+}
+
+/// The people's reaction (see `Opts::react`): repulsion at contact
+/// (m/s^2), its range (m), the weight of a robot behind a person, the
+/// spring back (1/s^2), fastest sidestep (m/s) and farthest (m; kept small,
+/// as the sidestep does not know about walls).
+const PUSH_MPS2: f64 = 2.1;
+const PUSH_RANGE_M: f64 = 0.3;
+const BEHIND: f64 = 0.35;
+const SPRING: f64 = 2.0;
+const SIDESTEP_MPS: f64 = 1.0;
+const SIDESTEP_M: f64 = 0.6;
+const ROBOT_RADIUS_M: f64 = 0.25;
+const PERSON_RADIUS_M: f64 = 0.25;
+/// Longest a robot waits for a safe plan before going on with its old one.
+const WAIT_MAX_S: f64 = 5.0;
+
+/// Where each person has been in one run (every `DT_S` from 0 s), and
+/// their sidestep.
+struct Crowd<'a> {
+    people: &'a [Person],
+    seen: Vec<Vec<DVec3>>,
+    off: Vec<(DVec3, DVec3)>,
+}
+
+impl<'a> Crowd<'a> {
+    fn new(people: &'a [Person]) -> Self {
+        Self {
+            people,
+            seen: people.iter().map(|p| vec![p.position(0.0)]).collect(),
+            off: vec![(DVec3::ZERO, DVec3::ZERO); people.len()],
+        }
+    }
+
+    /// Where person `i` was at `t` (before 0 s, on their walk).
+    fn at(&self, i: usize, t: f64) -> DVec3 {
+        if t <= 0.0 {
+            return self.people[i].position(t);
+        }
+        let k = (t / DT_S).round() as usize;
+        self.seen[i][k.min(self.seen[i].len() - 1)]
+    }
+
+    /// Everyone one step on, to `t`, with the robot at `robot`.
+    fn step(&mut self, t: f64, robot: DVec3, react: bool) {
+        for (i, p) in self.people.iter().enumerate() {
+            let walk = p.position(t);
+            let (mut off, mut vel) = self.off[i];
+            if react && (walk.z - robot.z).abs() < 1.0 {
+                let away = (walk + off - robot).truncate();
+                let d = away.length().max(1e-6);
+                let n = (away / d).extend(0.0);
+                let heading = (walk - p.position(t - DT_S)).truncate().normalize_or_zero();
+                let cos = if heading == DVec2::ZERO {
+                    1.0
+                } else {
+                    heading.dot(-away / d)
+                };
+                let w = BEHIND + (1.0 - BEHIND) * 0.5 * (1.0 + cos);
+                let push =
+                    PUSH_MPS2 * ((ROBOT_RADIUS_M + PERSON_RADIUS_M - d) / PUSH_RANGE_M).exp() * w;
+                let acc = n * push - off * SPRING - vel * 2.0 * SPRING.sqrt();
+                vel = (vel + acc * DT_S).clamp_length_max(SIDESTEP_MPS);
+            } else {
+                vel = (vel - (off * SPRING + vel * 2.0 * SPRING.sqrt()) * DT_S)
+                    .clamp_length_max(SIDESTEP_MPS);
+            }
+            off = (off + vel * DT_S).clamp_length_max(SIDESTEP_M);
+            self.off[i] = (off, vel);
+            self.seen[i].push(walk + off);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Outcome {
     collided: bool,
@@ -262,6 +345,7 @@ struct Outcome {
     min_clear_m: f64,
     replans: usize,
     failed_replans: usize,
+    waited_s: f64,
 }
 
 /// Carries out `command` from `start` among `people`.
@@ -271,23 +355,29 @@ fn run(
     command: &str,
     start: DVec3,
     method: &str,
+    opts: Opts,
 ) -> Option<Outcome> {
     let still = method == "still";
     let diag = std::env::var("CROWD_DIAG").is_ok();
-    let mut plan: MissionPlan =
-        match mission.plan(command, start, 0.0, &forecast(people, 0.0, still)) {
-            Ok(p) => p,
-            Err(e) => {
-                if diag {
-                    eprintln!("DIAG init {method}: {e}");
-                }
-                // No plan around the people at the start: it sets off on
-                // one without them (and, replanning, finds one as they move).
-                mission
-                    .plan(command, start, 0.0, &ForecastSet::empty(0.0))
-                    .ok()?
+    let mut crowd = Crowd::new(people);
+    let n = people.len();
+    let first = {
+        let seen = |i: usize, tt: f64| crowd.at(i, tt);
+        mission.plan(command, start, 0.0, &forecast(n, &seen, 0.0, still))
+    };
+    let mut plan: MissionPlan = match first {
+        Ok(p) => p,
+        Err(e) => {
+            if diag {
+                eprintln!("DIAG init {method}: {e}");
             }
-        };
+            // No plan around the people at the start: it sets off on one
+            // without them (and, replanning, finds one as they move).
+            mission
+                .plan(command, start, 0.0, &ForecastSet::empty(0.0))
+                .ok()?
+        }
+    };
     let mut out = Outcome {
         min_clear_m: f64::INFINITY,
         ..Outcome::default()
@@ -295,32 +385,55 @@ fn run(
     let floors = &mission.building.floors;
     let mut t = 0.0;
     let mut next_replan = REPLAN_S;
+    // The plan runs `delay` behind the clock while the robot has waited;
+    // `waiting` is how long it has waited this time.
+    let (mut delay, mut waiting) = (0.0, 0.0);
+    let mut at = start;
     while t < MAX_S {
         t += DT_S;
-        let (at, _) = plan.position_at(t)?;
-        for p in people {
-            if (p.position(t).z - at.z).abs() < 1.0 {
-                let d = p.position(t).truncate().distance(at.truncate());
+        if waiting > 0.0 {
+            delay += DT_S;
+            waiting += DT_S;
+            out.waited_s += DT_S;
+        } else {
+            at = plan.position_at(t - delay)?.0;
+        }
+        crowd.step(t, at, opts.react);
+        for i in 0..n {
+            let p = crowd.at(i, t);
+            if (p.z - at.z).abs() < 1.0 {
+                let d = p.truncate().distance(at.truncate());
                 out.min_clear_m = out.min_clear_m.min(d - COLLIDE_M);
                 out.collided |= d < COLLIDE_M;
             }
         }
-        if t >= plan.end_s() {
+        if t - delay >= plan.end_s() {
             out.reached = true;
             out.time_s = t;
             return Some(out);
         }
         let on_floor = floors.iter().any(|f| (at.z - f.z_m).abs() < 0.15);
-        if method != "once" && t >= next_replan && on_floor {
+        if method != "once" && t >= next_replan - 1e-9 && on_floor {
             next_replan = t + REPLAN_S;
             out.replans += 1;
-            match mission.replan(&plan, at, t, &forecast(people, t, still)) {
-                Ok(p) => plan = p,
+            let seen = |i: usize, tt: f64| crowd.at(i, tt);
+            match mission.replan(&plan, at, t, &forecast(n, &seen, t, still)) {
+                Ok(p) => {
+                    plan = p;
+                    delay = 0.0;
+                    waiting = 0.0;
+                }
                 Err(e) => {
                     if diag {
                         eprintln!("DIAG replan {method}: {e}");
                     }
                     out.failed_replans += 1;
+                    // Stop and try again, for a while; then go on.
+                    if opts.wait && waiting < WAIT_MAX_S {
+                        waiting = waiting.max(1e-9);
+                    } else {
+                        waiting = 0.0;
+                    }
                 }
             }
         }
@@ -343,7 +456,11 @@ fn main() {
         eprintln!("usage: mission_crowd HOUSE.ply HOUSE.json [episodes]");
         std::process::exit(2);
     }
-    let episodes: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(40);
+    let episodes: usize = args
+        .iter()
+        .skip(3)
+        .find_map(|s| s.parse().ok())
+        .unwrap_or(40);
     let scene = SplatScene::from_ply_path(&args[1]).expect("splats");
     let catalog =
         Catalog::from_json(&std::fs::read_to_string(&args[2]).expect("catalog")).expect("json");
@@ -377,7 +494,10 @@ fn main() {
         let start = DVec3::new(-3.5, -2.0, 0.0);
         for (what, fc) in [
             ("empty", ForecastSet::empty(0.0)),
-            ("people", forecast(&people, 0.0, false)),
+            (
+                "people",
+                forecast(people.len(), &|i, t| people[i].position(t), 0.0, false),
+            ),
         ] {
             for c in ["go to the kitchen", "go to the bedroom upstairs"] {
                 let t = std::time::Instant::now();
@@ -398,6 +518,11 @@ fn main() {
             m.ok.iter().filter(|o| **o).count()
         );
     }
+    let opts = Opts {
+        react: args.iter().any(|a| a == "--react"),
+        wait: args.iter().any(|a| a == "--wait"),
+    };
+    println!("{opts:?}");
     let methods = ["once", "replan", "still"];
     let mut rng = Rng(env("CROWD_SEED", 7.0) as u64 * 0x9E37_79B9_7F4A_7C15 + 1);
     let mut jobs = Vec::new();
@@ -440,7 +565,10 @@ fn main() {
                         .skip(w)
                         .step_by(workers)
                         .map(|(i, (people, command, start))| {
-                            (i, methods.map(|m| run(mission, people, command, *start, m)))
+                            (
+                                i,
+                                methods.map(|m| run(mission, people, command, *start, m, opts)),
+                            )
                         })
                         .collect::<Vec<_>>()
                 })
@@ -454,6 +582,7 @@ fn main() {
     let mut by_method = [[0usize; 4]; 3];
     let mut time = [0.0f64; 3];
     let mut clear = [0.0f64; 3];
+    let mut waited = [0.0f64; 3];
     let (mut only_once, mut only_replan, mut only_still, mut only_replan_vs_still) = (0, 0, 0, 0);
     let mut n = 0;
     let mut sorted = results;
@@ -469,6 +598,7 @@ fn main() {
             by_method[k][2] += o.replans;
             by_method[k][3] += o.failed_replans;
             time[k] += o.time_s;
+            waited[k] += o.waited_s;
             clear[k] += o.min_clear_m.min(5.0);
         }
         only_once += usize::from(a.collided && !b.collided);
@@ -494,19 +624,26 @@ fn main() {
         PEOPLE.map(|p| p.to_string()).join("/")
     );
     println!(
-        "  {:8} {:>11} {:>9} {:>10} {:>12} {:>16}",
-        "method", "collisions", "reached", "mean time", "mean clear", "replans (failed)"
+        "  {:8} {:>11} {:>9} {:>10} {:>12} {:>16} {:>12}",
+        "method",
+        "collisions",
+        "reached",
+        "mean time",
+        "mean clear",
+        "replans (failed)",
+        "mean waited"
     );
     for (k, m) in methods.iter().enumerate() {
         let nn = n.max(1) as f64;
         println!(
-            "  {m:8} {:>10.1}% {:>8.0}% {:>9.1}s {:>11.2}m {:>9} ({})",
+            "  {m:8} {:>10.1}% {:>8.0}% {:>9.1}s {:>11.2}m {:>9} ({}) {:>11.1}s",
             100.0 * by_method[k][0] as f64 / nn,
             100.0 * by_method[k][1] as f64 / nn,
             time[k] / nn,
             clear[k] / nn,
             by_method[k][2],
-            by_method[k][3]
+            by_method[k][3],
+            waited[k] / nn
         );
     }
     println!(
