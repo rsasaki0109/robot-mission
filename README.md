@@ -291,6 +291,48 @@ cargo run --release --example ask -- data/house.ply data/house.json \
     "bring me the book from upstairs"
 ```
 
+## Planning once or replanning among people
+
+`examples/mission_crowd.rs`: 40 commands in words ("go to the kitchen",
+"go to the office upstairs", ...) from random spots in the house, with four
+people walking about the ground floor and three upstairs (random walks
+along the floor, 0.9-1.3 m/s, pauses; they do not react to the robot).
+The same mission planner, carried out three ways: planned **once** on a
+constant-velocity forecast (6 s ahead), **replanned** every second on a
+fresh forecast (`Mission::replan`), or replanned every second with the
+people standing **still** where they are, as a costmap has them. A
+collision is the robot within 0.5 m of a person.
+
+| method | collisions | reached | mean time | replans (failed) |
+| --- | --- | --- | --- | --- |
+| once | 57.5 % (23/40) | 100 % | 21.5 s | 0 |
+| replan | 47.5 % (19/40) | 100 % | 24.1 s | 597 (176) |
+| still | 50.0 % (20/40) | 100 % | 21.9 s | 528 (117) |
+
+Paired: only `once` hit in 5 missions, only `replan` in 1 (McNemar
+p = 0.22); `still` against `replan`, 2 and 1 (p = 1.0). Replanning on a
+fresh forecast is the lowest, but on 40 missions **not a significant
+difference**, and every method hits people in about half the missions.
+Why, from the runs (`results/mission_crowd_40.txt`, and `CROWD_DIAG=1`):
+
+- The house is narrow: seven people in two floors' corridors and a
+  staircase, not reacting, often leave no way past at all.
+- 30 % of replans find no safe path within the time limit (or run out of
+  the 400k-expansion budget); the robot then keeps its old plan and walks
+  on, it does not stop and wait.
+- The planner does not stop when the only way is blocked; a robot that
+  waited would hit less and arrive later, which this benchmark does not
+  count.
+
+So this shows the mechanism (`Mission::replan`, and the planner leaving a
+start that is already at risk), not yet a win over a costmap; that needs
+waiting as an action, people who give way (as in robot-stack's THÖR
+benchmark with `--react`), or more missions.
+
+```bash
+cargo run --release --example mission_crowd -- data/house.ply data/house.json 40
+```
+
 ## Limits
 
 - Rooms are named by simple rules from what is in them; a room with

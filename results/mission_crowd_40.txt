@@ -1,0 +1,48 @@
+floor 0: 7829 walkable nodes for people
+floor 1: 6503 walkable nodes for people
+  0 go to the living room               from ( -6.0, -4.1,2.8): once ok  16.1s | replan ok  21.3s | still ok  16.1s
+  1 go to the living room               from ( -4.7, -0.2,2.8): once ok  24.9s | replan ok  25.4s | still ok  25.0s
+  2 go to the living room               from ( -0.3, -6.8,2.8): once ok  23.6s | replan ok  24.8s | still ok  23.6s
+  3 go to the office upstairs           from ( -1.1, -0.2,0.1): once HIT 32.6s | replan HIT 51.4s | still HIT 35.3s
+  4 go to the living room               from ( -6.9, -6.3,0.1): once ok  2.4s | replan ok  2.4s | still ok  2.4s
+  5 go to the kitchen                   from ( -3.7, -2.1,0.1): once ok  5.3s | replan ok  5.3s | still ok  7.5s
+  6 go to the office upstairs           from (  0.8, -0.8,0.1): once HIT 34.8s | replan HIT 37.2s | still HIT 34.8s
+  7 go to the kitchen                   from (  1.4, -1.3,2.8): once HIT 33.0s | replan HIT 36.9s | still HIT 34.1s
+  8 go to the living room               from ( -0.3,  0.0,2.8): once HIT 27.6s | replan ok  28.5s | still HIT 27.6s
+  9 go to the office upstairs           from (-10.7, -0.8,0.1): once HIT 29.7s | replan HIT 31.9s | still HIT 29.6s
+ 10 go to the living room               from (  0.4, -1.2,2.8): once ok  26.5s | replan ok  27.1s | still ok  26.9s
+ 11 go to the kitchen                   from ( -6.9, -7.9,0.1): once ok  9.5s | replan HIT 11.8s | still ok  9.5s
+ 12 go to the kitchen                   from ( -0.3, -0.6,0.1): once HIT 9.5s | replan ok  11.8s | still ok  10.7s
+ 13 go to the living room               from (-10.6, -0.8,0.1): once HIT 9.9s | replan HIT 19.2s | still HIT 10.0s
+ 14 go to the second bedroom upstairs   from (-10.1, -7.8,0.1): once ok  26.4s | replan ok  29.6s | still ok  26.6s
+ 15 go to the living room               from ( -6.5, -8.9,0.1): once ok  4.5s | replan ok  4.6s | still ok  4.6s
+ 16 go to the living room               from ( -1.1, -6.8,0.1): once HIT 19.2s | replan HIT 24.3s | still HIT 20.0s
+ 17 go to the bedroom upstairs          from (-10.9, -1.4,0.1): once ok  30.8s | replan ok  33.4s | still ok  31.0s
+ 18 go to the second bedroom upstairs   from ( -1.1, -0.4,0.1): once HIT 34.2s | replan HIT 40.4s | still HIT 34.1s
+ 19 go to the office upstairs           from ( -6.9,  0.4,0.1): once ok  28.7s | replan ok  28.7s | still ok  28.7s
+ 20 go to the living room               from ( -1.3, -0.3,0.1): once HIT 13.4s | replan HIT 13.5s | still HIT 16.6s
+ 21 go to the office upstairs           from ( -1.1, -7.8,0.1): once HIT 39.9s | replan HIT 40.0s | still HIT 40.2s
+ 22 go to the office upstairs           from ( -5.9,  0.3,0.1): once ok  31.8s | replan ok  34.3s | still ok  29.6s
+ 23 go to the kitchen                   from ( -4.3, -6.0,2.8): once HIT 24.3s | replan HIT 31.4s | still HIT 24.5s
+ 24 go to the kitchen                   from (  0.6,  0.4,0.1): once HIT 11.0s | replan HIT 14.9s | still HIT 11.6s
+ 25 go to the living room               from ( -0.7, -6.7,2.8): once HIT 23.2s | replan ok  24.5s | still HIT 23.5s
+ 26 go to the bedroom upstairs          from ( -8.7, -6.5,0.1): once ok  22.5s | replan ok  22.7s | still ok  22.7s
+ 27 go to the bedroom upstairs          from ( -1.1, -6.3,0.1): once HIT 41.7s | replan HIT 42.1s | still HIT 43.5s
+ 28 go to the office upstairs           from ( -0.9, -0.0,0.1): once HIT 32.9s | replan HIT 36.7s | still HIT 36.8s
+ 29 go to the living room               from ( -8.3, -6.3,0.1): once ok  0.5s | replan ok  0.5s | still ok  0.5s
+ 30 go to the living room               from ( -1.5, -5.1,2.8): once HIT 27.2s | replan HIT 21.8s | still HIT 21.4s
+ 31 go to the office upstairs           from ( -3.3, -0.8,0.1): once HIT 29.8s | replan HIT 29.8s | still HIT 31.3s
+ 32 go to the bedroom upstairs          from (-10.8, -0.3,0.1): once ok  33.1s | replan ok  33.0s | still ok  32.1s
+ 33 go to the living room               from ( -7.6, -0.2,2.8): once HIT 21.3s | replan ok  21.5s | still ok  21.4s
+ 34 go to the living room               from ( -8.0, -6.6,0.1): once ok  1.0s | replan ok  1.0s | still ok  1.0s
+ 35 go to the kitchen                   from ( -6.4, -4.1,2.8): once HIT 21.4s | replan HIT 31.2s | still HIT 22.0s
+ 36 go to the kitchen                   from ( -9.5, -7.5,0.1): once HIT 9.7s | replan HIT 12.9s | still HIT 9.6s
+ 37 go to the living room               from (  0.4, -0.3,0.1): once HIT 15.5s | replan HIT 16.6s | still HIT 16.2s
+ 38 go to the kitchen                   from ( -3.6, -1.5,0.1): once ok  5.5s | replan ok  8.1s | still ok  8.1s
+ 39 go to the living room               from ( -0.7, -0.3,2.8): once HIT 26.4s | replan ok  30.7s | still ok  27.1s
+== 40 missions, 4/3 people per floor
+  method    collisions   reached  mean time   mean clear replans (failed)
+  once           57.5%      100%      21.5s        0.21m         0 (0)
+  replan         47.5%      100%      24.1s        0.31m       597 (176)
+  still          50.0%      100%      21.9s        0.33m       528 (117)
+== paired: only once collided 5, only replan 1 (p = 0.2188); only still 2, only replan 1 (p = 1.0000)
