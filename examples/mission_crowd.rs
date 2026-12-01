@@ -268,9 +268,17 @@ fn run(
     method: &str,
 ) -> Option<Outcome> {
     let still = method == "still";
-    let mut plan: MissionPlan = mission
-        .plan(command, start, 0.0, &forecast(people, 0.0, still))
-        .ok()?;
+    let diag = std::env::var("CROWD_DIAG").is_ok();
+    let mut plan: MissionPlan =
+        match mission.plan(command, start, 0.0, &forecast(people, 0.0, still)) {
+            Ok(p) => p,
+            Err(e) => {
+                if diag {
+                    eprintln!("DIAG init {method}: {e}");
+                }
+                return None;
+            }
+        };
     let mut out = Outcome {
         min_clear_m: f64::INFINITY,
         ..Outcome::default()
@@ -299,7 +307,12 @@ fn run(
             out.replans += 1;
             match mission.replan(&plan, at, t, &forecast(people, t, still)) {
                 Ok(p) => plan = p,
-                Err(_) => out.failed_replans += 1,
+                Err(e) => {
+                    if diag {
+                        eprintln!("DIAG replan {method}: {e}");
+                    }
+                    out.failed_replans += 1;
+                }
             }
         }
     }
