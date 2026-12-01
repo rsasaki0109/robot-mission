@@ -17,6 +17,11 @@ robot_navigation = { git = "https://github.com/rsasaki0109/robot-navigation", re
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+ureq = { version = "2", features = ["json"], optional = true }
+
+[features]
+# Ask Claude (the Messages API) for words the grammar does not know.
+llm = ["dep:ureq"]
 
 [dev-dependencies]
 approx = "0.5"

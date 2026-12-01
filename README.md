@@ -116,6 +116,19 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
   the nearest matching object at most `MAX_ITEM_M` long and within
   `REACH_M` of its floor, with stops to pick it up and to hand it over
   (`ErrandPlan`: `pick_s`, `drop_s`, `carrying`).
+- **Words the grammar does not know** (`llm`): "could you pop upstairs
+  and grab me something to read from the kids' room" parses (the grammar
+  takes any leftover words as the target), but into words the building
+  does not have. `llm::Vocabulary::of` lists the building's room names and
+  object categories; `llm::request_body` asks Claude (Messages API,
+  structured outputs: a JSON schema, adaptive thinking at low effort) to
+  rewrite the text into the same `Command` / `Errand` steps using only
+  those words; `llm::steps_from_response` checks every word against the
+  building again before anything is planned, and turns "not understood"
+  or a refusal into an error. `llm::interpret` uses the grammar when its
+  words are the building's and asks the model only otherwise. Sending the
+  request needs the `llm` feature (`ureq`) and `ANTHROPIC_API_KEY`;
+  building and reading it do not, and are what the tests cover.
 - **`Mission`:** one walkable surface per floor (with the stairs going up from
   it), the landing where two floors' surfaces meet, and plans in legs with
   robot-navigation's `TerrainAstar` (or `TerrainSpaceTimeAstar` around
@@ -249,6 +262,9 @@ cargo run --release --example ask -- data/house.ply data/house.json \
 
 - Rooms are named by simple rules from what is in them; a room with
   nothing telling stays "room".
+- The language model only chooses words; it does not plan. Its answers
+  are not deterministic, and the tests do not call it (they check the
+  request it would get and how an answer is read and checked).
 - The command grammar is small and fixed, though it has ordinals, "in the
   <room>", "near the <object>", a few synonyms and "then"; anything else
   does not parse.

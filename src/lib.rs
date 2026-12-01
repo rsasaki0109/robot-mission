@@ -25,6 +25,10 @@
 //!   me the book from upstairs" is a plan to the nearest book the robot can
 //!   carry and reach, a stop to pick it up, the way back, and a stop to hand
 //!   it over ([`ErrandPlan`]).
+//! - [`llm`]: words the grammar does not know ("grab me something to read
+//!   from the kids' room"), rewritten by Claude into the same commands and
+//!   errands, limited to the building's own rooms and objects and checked
+//!   against them (sending the request needs the `llm` feature).
 //! - [`Mission`] plans the legs: to the stairs on one floor, up them, on to
 //!   the goal on the next, each with robot-navigation's
 //!   [`robot_navigation::TerrainSpaceTimeAstar`].
@@ -33,6 +37,7 @@ mod building;
 mod catalog;
 mod door;
 mod language;
+pub mod llm;
 mod mission;
 mod surface;
 

@@ -6,7 +6,11 @@
 //!     "go to the second bedroom upstairs" \
 //!     "take me to the table in the kitchen" \
 //!     "go to the kitchen, then the bedroom upstairs" \
-//!     "bring me the book from the bedroom upstairs"
+//!     "bring me the book from upstairs"
+//! # words the grammar does not know, read by Claude:
+//! ANTHROPIC_API_KEY=... cargo run --release --example ask --features llm -- \
+//!     data/house.ply data/house.json \
+//!     "could you pop upstairs and grab me something to read from the kids' room"
 //! ```
 
 use glam::{DVec2, DVec3};
@@ -49,8 +53,55 @@ fn main() {
     )
     .expect("mission");
     let start = DVec3::new(env("ASK_SX", -3.5), env("ASK_SY", -2.0), env("ASK_SZ", 0.0));
+    #[cfg(feature = "llm")]
+    let parser = robot_mission::llm::ClaudeParser::from_env().ok();
     for text in &args[3..] {
         println!("\"{text}\"");
+        // Words the grammar does not know: ask Claude (with the `llm`
+        // feature and ANTHROPIC_API_KEY set).
+        #[cfg(feature = "llm")]
+        if let Some(p) = &parser {
+            let v = robot_mission::llm::Vocabulary::of(&mission.building);
+            let grammar = robot_mission::llm::parse_steps(text);
+            if !grammar.as_ref().is_ok_and(|s| v.knows(s)) {
+                match p.steps(text, &v) {
+                    Ok(steps) => {
+                        for step in steps {
+                            println!("  (Claude) {step:?}");
+                            let planned = match step {
+                                robot_mission::llm::Step::Go(c) => mission
+                                    .plan_parsed(c, start, 0.0, &ForecastSet::empty(0.0))
+                                    .map(|p| {
+                                        format!("{} at {:.1} s", p.target.description, p.end_s())
+                                    }),
+                                robot_mission::llm::Step::Fetch(e) => mission
+                                    .plan_errand_parsed(
+                                        e,
+                                        start,
+                                        0.0,
+                                        &ForecastSet::empty(0.0),
+                                        3.0,
+                                    )
+                                    .map(|e| {
+                                        format!(
+                                            "{}, then {}, done {:.1} s",
+                                            e.fetch.target.description,
+                                            e.carry.target.description,
+                                            e.end_s()
+                                        )
+                                    }),
+                            };
+                            match planned {
+                                Ok(s) => println!("  -> {s}"),
+                                Err(e) => println!("  !! {e}"),
+                            }
+                        }
+                    }
+                    Err(e) => println!("  !! {e}"),
+                }
+                continue;
+            }
+        }
         if robot_mission::parse_errand(text).is_ok() {
             match mission.plan_errand(text, start, 0.0, &ForecastSet::empty(0.0), 3.0) {
                 Ok(e) => println!(

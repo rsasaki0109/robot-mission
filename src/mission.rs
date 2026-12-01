@@ -1231,6 +1231,23 @@ impl Mission {
         handle_s: f64,
     ) -> Result<ErrandPlan, MissionError> {
         let errand = crate::parse_errand(text)?;
+        self.plan_errand_parsed(errand, start, start_t_s, forecast, handle_s)
+    }
+
+    /// [`Mission::plan_errand`] for an errand already parsed, e.g. by
+    /// [`crate::llm`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Mission::plan_errand`], less parse errors.
+    pub fn plan_errand_parsed(
+        &self,
+        errand: Errand,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+        handle_s: f64,
+    ) -> Result<ErrandPlan, MissionError> {
         // Only objects can be fetched: small enough to carry, low enough
         // to reach from their floor.
         let carryable = |t: &Target| {
@@ -1310,6 +1327,22 @@ impl Mission {
             pick_s,
             drop_s,
         })
+    }
+
+    /// [`Mission::plan`] for a command already parsed, e.g. by
+    /// [`crate::llm`].
+    ///
+    /// # Errors
+    ///
+    /// Match or planning errors.
+    pub fn plan_parsed(
+        &self,
+        command: Command,
+        start: DVec3,
+        start_t_s: f64,
+        forecast: &ForecastSet,
+    ) -> Result<MissionPlan, MissionError> {
+        self.plan_command(command, start, start, start_t_s, forecast, Via::Either)
     }
 
     /// Plans "go to the kitchen, then the bedroom upstairs": the text split
