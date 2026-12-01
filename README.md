@@ -129,6 +129,15 @@ as Nav2 has one floor per map and no idea what a room is. This crate adds:
   words are the building's and asks the model only otherwise. Sending the
   request needs the `llm` feature (`ureq`) and `ANTHROPIC_API_KEY`;
   building and reading it do not, and are what the tests cover.
+- **ROS 2** (`examples/ros2_node.rs`, feature `ros2`): a node that takes
+  commands in words on `/mission/command` (`std_msgs/String`) and
+  publishes `/mission/path` (`nav_msgs/Path`, frame `map`: every leg of
+  every step across floors, each pose stamped with when the robot is
+  planned to be there, so waits, lift rides and hand-overs are in it) and
+  `/mission/status`. It speaks DDS through `ros2-client` (pure Rust, no ROS
+  installation). `--self-test` runs a second node in the same process that
+  sends commands and reads the replies over DDS. It plans; a path follower
+  (Nav2's controller, or the robot's own) drives.
 - **`Mission`:** one walkable surface per floor (with the stairs going up from
   it), the landing where two floors' surfaces meet, and plans in legs with
   robot-navigation's `TerrainAstar` (or `TerrainSpaceTimeAstar` around
@@ -253,6 +262,8 @@ cargo run --release --example lift_share -- data/tower.ply data/tower.json \
     data/example-robot-data lift_share.gif
 cargo run --release --example errand -- data/house.ply data/house.json \
     data/example-robot-data errand.gif "bring me the book from upstairs"
+cargo run --release --example ros2_node --features ros2 -- \
+    data/house.ply data/house.json   # --self-test: talk to itself over DDS
 cargo run --release --example ask -- data/house.ply data/house.json \
     "go to the second bedroom upstairs" "take me to the table in the kitchen" \
     "bring me the book from upstairs"
@@ -262,6 +273,9 @@ cargo run --release --example ask -- data/house.ply data/house.json \
 
 - Rooms are named by simple rules from what is in them; a room with
   nothing telling stays "room".
+- The ROS 2 node has been run against itself over DDS (`--self-test`),
+  not yet against a ROS 2 installation; the message layouts are ROS 2's
+  (`std_msgs/String`, `nav_msgs/Path`), written out by hand.
 - The language model only chooses words; it does not plan. Its answers
   are not deterministic, and the tests do not call it (they check the
   request it would get and how an answer is read and checked).
