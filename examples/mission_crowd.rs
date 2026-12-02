@@ -22,7 +22,7 @@
 //!   on the same floor).
 //!
 //! ```bash
-//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes]
+//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes] [--react] [--wait]
 //! ```
 
 use std::collections::VecDeque;
@@ -554,31 +554,46 @@ fn main() {
         }
         jobs.push((people, command, start));
     }
-    let from = env("CROWD_FROM", 0.0) as usize;
+    let skip: Vec<usize> = std::env::var("CROWD_SKIP")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let results: Vec<(usize, [Option<Outcome>; 3])> = std::thread::scope(|sc| {
         let handles: Vec<_> = (0..workers)
             .map(|w| {
-                let (jobs, mission) = (&jobs, &mission);
+                let (jobs, mission, skip) = (&jobs, &mission, &skip);
                 sc.spawn(move || {
                     jobs.iter()
                         .enumerate()
                         .skip(w)
                         .step_by(workers)
-                        .filter(|(i, _)| *i >= from)
+                        .filter(|(i, _)| !skip.contains(i))
                         .map(|(i, (people, command, start))| {
                             let r = methods.map(|m| run(mission, people, command, *start, m, opts));
                             // Each mission as it is done (to stderr), so a
                             // long run that is cut short can be resumed
-                            // with CROWD_FROM.
-                            let hit = |o: &Option<Outcome>| {
-                                o.map_or("none", |o| if o.collided { "HIT" } else { "ok" })
+                            // (CROWD_SKIP: the missions done) and summed up.
+                            let line = |o: &Option<Outcome>| {
+                                o.map_or("none".to_string(), |o| {
+                                    format!(
+                                        "{} {} {:.1} {:.2} {} {} {:.1}",
+                                        u8::from(o.collided),
+                                        u8::from(o.reached),
+                                        o.time_s,
+                                        o.min_clear_m.min(5.0),
+                                        o.replans,
+                                        o.failed_replans,
+                                        o.waited_s
+                                    )
+                                })
                             };
                             eprintln!(
-                                "DONE {i} once {} replan {} still {}",
-                                hit(&r[0]),
-                                hit(&r[1]),
-                                hit(&r[2])
+                                "DONE {i} | {} | {} | {}",
+                                line(&r[0]),
+                                line(&r[1]),
+                                line(&r[2])
                             );
                             (i, r)
                         })
