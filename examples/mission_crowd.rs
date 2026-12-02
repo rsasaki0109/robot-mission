@@ -559,53 +559,52 @@ fn main() {
         .split(',')
         .filter_map(|s| s.trim().parse().ok())
         .collect();
+    // Every (mission, method) is a task, taken in turn by whichever worker
+    // is free; each is reported as it is done (to stderr), so a long run
+    // that is cut short can be resumed (CROWD_SKIP: the missions done) and
+    // summed up.
+    let tasks: Vec<(usize, usize)> = (0..jobs.len())
+        .filter(|i| !skip.contains(i))
+        .flat_map(|i| (0..methods.len()).map(move |k| (i, k)))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(vec![[None; 3]; jobs.len()]);
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
-    let results: Vec<(usize, [Option<Outcome>; 3])> = std::thread::scope(|sc| {
-        let handles: Vec<_> = (0..workers)
-            .map(|w| {
-                let (jobs, mission, skip) = (&jobs, &mission, &skip);
-                sc.spawn(move || {
-                    jobs.iter()
-                        .enumerate()
-                        .skip(w)
-                        .step_by(workers)
-                        .filter(|(i, _)| !skip.contains(i))
-                        .map(|(i, (people, command, start))| {
-                            let r = methods.map(|m| run(mission, people, command, *start, m, opts));
-                            // Each mission as it is done (to stderr), so a
-                            // long run that is cut short can be resumed
-                            // (CROWD_SKIP: the missions done) and summed up.
-                            let line = |o: &Option<Outcome>| {
-                                o.map_or("none".to_string(), |o| {
-                                    format!(
-                                        "{} {} {:.1} {:.2} {} {} {:.1}",
-                                        u8::from(o.collided),
-                                        u8::from(o.reached),
-                                        o.time_s,
-                                        o.min_clear_m.min(5.0),
-                                        o.replans,
-                                        o.failed_replans,
-                                        o.waited_s
-                                    )
-                                })
-                            };
-                            eprintln!(
-                                "DONE {i} | {} | {} | {}",
-                                line(&r[0]),
-                                line(&r[1]),
-                                line(&r[2])
-                            );
-                            (i, r)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().expect("worker"))
-            .collect()
+    std::thread::scope(|sc| {
+        for _ in 0..workers {
+            sc.spawn(|| loop {
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&(i, k)) = tasks.get(n) else {
+                    break;
+                };
+                let (people, command, start) = &jobs[i];
+                let o = run(&mission, people, command, *start, methods[k], opts);
+                eprintln!(
+                    "DONE {i} {} | {}",
+                    methods[k],
+                    o.map_or("none".to_string(), |o| format!(
+                        "{} {} {:.1} {:.2} {} {} {:.1}",
+                        u8::from(o.collided),
+                        u8::from(o.reached),
+                        o.time_s,
+                        o.min_clear_m.min(5.0),
+                        o.replans,
+                        o.failed_replans,
+                        o.waited_s
+                    ))
+                );
+                done.lock().expect("results")[i][k] = Some(o);
+            });
+        }
     });
+    let results: Vec<(usize, [Option<Outcome>; 3])> = done
+        .into_inner()
+        .expect("results")
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !skip.contains(i))
+        .map(|(i, r)| (i, r.map(Option::flatten)))
+        .collect();
     let mut by_method = [[0usize; 4]; 3];
     let mut time = [0.0f64; 3];
     let mut clear = [0.0f64; 3];
