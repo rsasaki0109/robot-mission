@@ -1,0 +1,29 @@
+== crowd60_base.txt: 60 missions
+  once    hit  65.0% (39/60)  reached  100%  time  22.7s  waited  0.0s  replans 0 (0)
+  replan  hit  53.3% (32/60)  reached  100%  time  26.6s  waited  0.0s  replans 0 (0)
+  still   hit  55.0% (33/60)  reached  100%  time  22.9s  waited  0.0s  replans 0 (0)
+  only once 10, only replan 3: p = 0.0923
+  only still 6, only replan 5: p = 1.0000
+  only once 6, only still 0: p = 0.0312
+== crowd60_basereactwait.err: 60 missions
+  once    hit  56.7% (34/60)  reached  100%  time  22.7s  waited  0.0s  replans 0 (0)
+  replan  hit  43.3% (26/60)  reached  100%  time  36.6s  waited  9.3s  replans 1642 (585)
+  still   hit  53.3% (32/60)  reached   98%  time  31.6s  waited  8.5s  replans 1382 (562)
+  only once 13, only replan 5: p = 0.0963
+  only still 10, only replan 4: p = 0.1796
+  only once 6, only still 4: p = 0.7539
+== crowd60_baseleastrisk.err: 60 missions
+  once    hit  63.3% (38/60)  reached  100%  time  22.9s  waited  0.0s  replans 0 (0)
+  replan  hit  48.3% (29/60)  reached  100%  time  27.8s  waited  0.0s  replans 1117 (76)
+  still   hit  55.0% (33/60)  reached  100%  time  23.2s  waited  0.0s  replans 880 (97)
+  only once 14, only replan 5: p = 0.0636
+  only still 10, only replan 6: p = 0.4545
+  only once 6, only still 1: p = 0.1250
+60 missions in both
+  once    base.txt 39  vs  baseleastrisk.err 38   (only first 1, only second 0, p = 1.000)
+  replan  base.txt 32  vs  baseleastrisk.err 29   (only first 6, only second 3, p = 0.508)
+  still   base.txt 33  vs  baseleastrisk.err 33   (only first 0, only second 0, p = 1.000)
+60 missions in both
+  once    base.txt 39  vs  basereactwait.err 34   (only first 5, only second 0, p = 0.062)
+  replan  base.txt 32  vs  basereactwait.err 26   (only first 11, only second 5, p = 0.210)
+  still   base.txt 33  vs  basereactwait.err 32   (only first 7, only second 6, p = 1.000)
