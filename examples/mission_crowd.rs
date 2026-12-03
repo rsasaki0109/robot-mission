@@ -22,7 +22,7 @@
 //!   on the same floor).
 //!
 //! ```bash
-//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes] [--react] [--wait]
+//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes] [--react] [--wait] [--least-risk]
 //! ```
 
 use std::collections::VecDeque;
@@ -277,6 +277,9 @@ const SIDESTEP_MPS: f64 = 1.0;
 const SIDESTEP_M: f64 = 0.6;
 const ROBOT_RADIUS_M: f64 = 0.25;
 const PERSON_RADIUS_M: f64 = 0.25;
+/// The cost of risk above the threshold with `--least-risk` (s per second
+/// at probability 1).
+const LEAST_RISK_WEIGHT_S: f64 = 50.0;
 /// Longest a robot waits for a safe plan before going on with its old one.
 const WAIT_MAX_S: f64 = 5.0;
 
@@ -483,6 +486,12 @@ fn main() {
     .expect("mission");
     let mut mission = mission;
     mission.planner.max_expansions = env("CROWD_EXPANSIONS", 400_000.0) as usize;
+    // --least-risk: with no safe path, the least risky one (each second at
+    // a collision probability r above the threshold costs
+    // LEAST_RISK_WEIGHT_S * (r - threshold) s more) instead of none.
+    if args.iter().any(|a| a == "--least-risk") {
+        mission.planner.fallback_risk_weight_s = LEAST_RISK_WEIGHT_S;
+    }
     let mission = mission;
     if std::env::var("CROWD_TIME").is_ok() {
         let mut rng = Rng(3);
@@ -522,7 +531,10 @@ fn main() {
         react: args.iter().any(|a| a == "--react"),
         wait: args.iter().any(|a| a == "--wait"),
     };
-    println!("{opts:?}");
+    println!(
+        "{opts:?}, least risk weight {}",
+        mission.planner.fallback_risk_weight_s
+    );
     let methods = ["once", "replan", "still"];
     let mut rng = Rng(env("CROWD_SEED", 7.0) as u64 * 0x9E37_79B9_7F4A_7C15 + 1);
     let mut jobs = Vec::new();

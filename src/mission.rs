@@ -618,6 +618,7 @@ impl Mission {
                 time_bucket_s: 0.5,
                 heuristic_weight: 1.5,
                 max_expansions: 4_000_000,
+                fallback_risk_weight_s: 0.0,
             },
         })
     }
