@@ -392,6 +392,11 @@ fn run(
     // `waiting` is how long it has waited this time.
     let (mut delay, mut waiting) = (0.0, 0.0);
     let mut at = start;
+    let hitlog = std::env::var("CROWD_HITLOG").is_ok();
+    // Where the robot was, every DT_S from 0 s.
+    let mut seen_robot = vec![start];
+    let robot_at =
+        |seen: &[DVec3], t: f64| seen[((t.max(0.0) / DT_S).round() as usize).min(seen.len() - 1)];
     while t < MAX_S {
         t += DT_S;
         if waiting > 0.0 {
@@ -407,9 +412,26 @@ fn run(
             if (p.z - at.z).abs() < 1.0 {
                 let d = p.truncate().distance(at.truncate());
                 out.min_clear_m = out.min_clear_m.min(d - COLLIDE_M);
+                if d < COLLIDE_M && !out.collided && hitlog {
+                    // Who closed the gap over the last second: the robot's
+                    // and the person's speed towards the other.
+                    let (r0, p0) = (robot_at(&seen_robot, t - 1.0), crowd.at(i, t - 1.0));
+                    let towards = (p - at).truncate().normalize_or_zero();
+                    let robot_in = (at - r0).truncate().dot(towards);
+                    let person_in = -(p - p0).truncate().dot(towards);
+                    let floor = floors.iter().any(|f| (at.z - f.z_m).abs() < 0.15);
+                    eprintln!(
+                        "HITLOG {method} t {t:.1} robot_in {robot_in:.2} person_in {person_in:.2} robot_speed {:.2} person_speed {:.2} on_floor {floor} waiting {} since_replan {:.1}",
+                        (at - r0).truncate().length(),
+                        (p - p0).truncate().length(),
+                        waiting > 0.0,
+                        t - (next_replan - REPLAN_S)
+                    );
+                }
                 out.collided |= d < COLLIDE_M;
             }
         }
+        seen_robot.push(at);
         if t - delay >= plan.end_s() {
             out.reached = true;
             out.time_s = t;
