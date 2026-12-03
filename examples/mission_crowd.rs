@@ -22,14 +22,16 @@
 //!   on the same floor).
 //!
 //! ```bash
-//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes] [--react] [--wait] [--least-risk]
+//! cargo run --release --example mission_crowd -- data/house.ply data/house.json [episodes] [--react] [--wait] [--least-risk] [--wander] [--map-forecast]
 //! ```
 
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 use glam::{DVec2, DVec3};
 use robot_foresight::{
-    AgentTrack, ConstantVelocityForecaster, ForecastSet, Forecaster, TimedState,
+    AgentForecast, AgentTrack, ConstantVelocityForecaster, ForecastSet, Forecaster, TimedState,
+    TrajectoryMode,
 };
 use robot_mission::{Building, Catalog, Mission, MissionPlan, SurfaceParams};
 use robot_navigation::{SplatScene, TerrainVehicle};
@@ -115,6 +117,75 @@ impl FloorMap {
         Self { z, nx, ny, ok, pos }
     }
 
+    /// The walkable node nearest `p` (within 1 m), if any.
+    fn nearest(&self, p: DVec2) -> Option<usize> {
+        let res = self.pos[1].x - self.pos[0].x;
+        let (cx, cy) = (
+            ((p.x - self.pos[0].x) / res).round() as i64,
+            ((p.y - self.pos[0].y) / res).round() as i64,
+        );
+        let r = (1.0 / res).ceil() as i64;
+        let mut best: Option<(f64, usize)> = None;
+        for y in cy - r..=cy + r {
+            for x in cx - r..=cx + r {
+                if x < 0 || y < 0 || x as usize >= self.nx || y as usize >= self.ny {
+                    continue;
+                }
+                let i = y as usize * self.nx + x as usize;
+                let d = self.pos[i].distance(p);
+                if self.ok[i] && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, i));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Shortest ways over the floor from `a`, out to `max_m`: each node's
+    /// distance (m; infinite beyond) and the node before it.
+    fn dijkstra(&self, a: usize, max_m: f64) -> (Vec<f64>, Vec<usize>) {
+        let res = self.pos[1].x - self.pos[0].x;
+        let mut dist = vec![f64::INFINITY; self.ok.len()];
+        let mut prev = vec![usize::MAX; self.ok.len()];
+        dist[a] = 0.0;
+        prev[a] = a;
+        let mut open = BinaryHeap::from([Reverse((0u64, a))]);
+        while let Some(Reverse((d, i))) = open.pop() {
+            let d = f64::from_bits(d);
+            if d > dist[i] {
+                continue;
+            }
+            let (x, y) = ((i % self.nx) as i64, (i / self.nx) as i64);
+            for (dx, dy) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                let (u, v) = (x + dx, y + dy);
+                if u < 0 || v < 0 || u as usize >= self.nx || v as usize >= self.ny {
+                    continue;
+                }
+                let j = v as usize * self.nx + u as usize;
+                let nd = d + if dx != 0 && dy != 0 {
+                    res * std::f64::consts::SQRT_2
+                } else {
+                    res
+                };
+                if self.ok[j] && nd < dist[j] && nd <= max_m {
+                    dist[j] = nd;
+                    prev[j] = i;
+                    open.push(Reverse((nd.to_bits(), j)));
+                }
+            }
+        }
+        (dist, prev)
+    }
+
     /// Shortest way between two nodes (8-connected BFS), as positions.
     fn path(&self, a: usize, b: usize) -> Option<Vec<DVec2>> {
         let mut prev = vec![usize::MAX; self.ok.len()];
@@ -167,7 +238,10 @@ struct Person {
 }
 
 impl Person {
-    fn new(map: &FloorMap, floor: usize, rng: &mut Rng) -> Option<Self> {
+    /// With `wander`, half the walks go by a random spot on the way, and
+    /// every walk sways from side to side (0.15 m, every 3-6 m), so people
+    /// do not keep to the shortest way a map-following forecast assumes.
+    fn new(map: &FloorMap, floor: usize, rng: &mut Rng, wander: bool) -> Option<Self> {
         let nodes: Vec<usize> = (0..map.ok.len()).filter(|i| map.ok[*i]).collect();
         let mut here = nodes[rng.below(nodes.len())];
         let speed = 0.9 + 0.4 * rng.next();
@@ -180,9 +254,30 @@ impl Person {
             if map.pos[there].distance(map.pos[here]) < 3.0 {
                 continue;
             }
-            let Some(path) = map.path(here, there) else {
+            let via = nodes[rng.below(nodes.len())];
+            let path = if wander && rng.next() < 0.5 {
+                map.path(here, via)
+                    .zip(map.path(via, there))
+                    .map(|(mut a, b)| {
+                        a.extend(b.into_iter().skip(1));
+                        a
+                    })
+            } else {
+                map.path(here, there)
+            };
+            let Some(path) = path else {
                 continue;
             };
+            let (sway, wavelength, phase) = if wander {
+                (
+                    0.15,
+                    3.0 + 3.0 * rng.next(),
+                    std::f64::consts::TAU * rng.next(),
+                )
+            } else {
+                (0.0, 1.0, 0.0)
+            };
+            let mut walked = 0.0;
             // Walk the path at `speed`.
             let mut p = path[0];
             let mut k = 1;
@@ -192,17 +287,25 @@ impl Person {
                     let d = p.distance(path[k]);
                     if d <= left {
                         left -= d;
+                        walked += d;
                         p = path[k];
                         k += 1;
                     } else {
                         p += (path[k] - p) / d * left;
+                        walked += left;
                         left = 0.0;
                     }
                 }
-                at.push(p.extend(map.z));
+                // Sway across the way it walks (along the path's
+                // direction over the next 0.5 m).
+                let ahead = path[(k + 10).min(path.len() - 1)] - p;
+                let side = DVec2::new(-ahead.y, ahead.x).normalize_or_zero();
+                let off = sway * (std::f64::consts::TAU * walked / wavelength + phase).sin();
+                at.push((p + side * off).extend(map.z));
             }
+            let rest = *at.last().unwrap_or(&p.extend(map.z));
             for _ in 0..((1.0 + 2.0 * rng.next()) / DT_S) as usize {
-                at.push(p.extend(map.z));
+                at.push(rest);
             }
             here = there;
         }
@@ -253,6 +356,148 @@ fn forecast(n: usize, seen: &dyn Fn(usize, f64) -> DVec3, t: f64, still: bool) -
     set
 }
 
+/// The people forecast along the floor plan: each walking person is
+/// expected to keep walking at their speed along shortest ways over the
+/// floor (round corners, along corridors, into rooms), up to three ways
+/// that start out roughly the way they are heading, weighted by how well
+/// they do; someone standing, to stay. Seen as in [`forecast`].
+fn forecast_map(
+    maps: &[FloorMap],
+    n: usize,
+    seen: &dyn Fn(usize, f64) -> DVec3,
+    t: f64,
+) -> ForecastSet {
+    let cv = forecast(n, seen, t, false);
+    let mut agents = Vec::new();
+    for (id, cv_agent) in cv.agents.into_iter().enumerate() {
+        let now = seen(id, t);
+        let v = (now - seen(id, t - 0.8)).truncate() / 0.8;
+        let speed = v.length();
+        let map = maps
+            .iter()
+            .min_by(|a, b| (a.z - now.z).abs().total_cmp(&(b.z - now.z).abs()))
+            .expect("maps");
+        let modes = map
+            .nearest(now.truncate())
+            .filter(|_| speed > 0.3)
+            .map(|start| map_modes(map, start, now, v, t))
+            .unwrap_or_default();
+        if modes.is_empty() {
+            agents.push(cv_agent);
+            continue;
+        }
+        agents.push(AgentForecast { modes, ..cv_agent });
+    }
+    ForecastSet {
+        created_at_s: t,
+        horizon_s: FORECAST_S,
+        agents,
+    }
+}
+
+/// The ways someone at `now` walking at `v` may go over `map`.
+fn map_modes(map: &FloorMap, start: usize, now: DVec3, v: DVec2, t: f64) -> Vec<TrajectoryMode> {
+    let speed = v.length();
+    let reach = speed * FORECAST_S;
+    let (dist, prev) = map.dijkstra(start, reach);
+    // Where each way is headed: its node about 1 m out.
+    let mut order: Vec<usize> = (0..dist.len()).filter(|i| dist[*i].is_finite()).collect();
+    order.sort_by(|a, b| dist[*a].total_cmp(&dist[*b]));
+    let mut first = vec![usize::MAX; dist.len()];
+    for &i in &order {
+        first[i] = if dist[i] <= 1.0 { i } else { first[prev[i]] };
+    }
+    // Ends: as far as they get, or where the floor ends before that.
+    let ends: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| {
+            dist[i] >= reach - 0.3 || (dist[i] > 1.0 && !order_has_child(map, &dist, &prev, i))
+        })
+        .collect();
+    let heading = v / speed;
+    let mut scored: Vec<(f64, usize)> = ends
+        .iter()
+        .map(|&i| {
+            let dir = (map.pos[first[i]] - now.truncate()).normalize_or_zero();
+            (dir.dot(heading), i)
+        })
+        .filter(|(c, _)| *c > 0.0)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut picked: Vec<(f64, usize)> = Vec::new();
+    for (c, i) in scored {
+        if picked.len() == 3 {
+            break;
+        }
+        if picked
+            .iter()
+            .all(|(_, j)| map.pos[*j].distance(map.pos[i]) > 1.5)
+        {
+            picked.push((c, i));
+        }
+    }
+    let total: f64 = picked.iter().map(|(c, _)| (4.0 * c).exp()).sum();
+    picked
+        .iter()
+        .map(|&(c, end)| {
+            let mut way = vec![map.pos[end]];
+            let mut i = end;
+            while i != start {
+                i = prev[i];
+                way.push(map.pos[i]);
+            }
+            way.push(now.truncate());
+            way.reverse();
+            // Walk it at their speed, every 0.2 s.
+            let mut states = Vec::new();
+            let (mut p, mut k) = (way[0], 1);
+            let steps = (FORECAST_S / 0.2).round() as usize;
+            for s in 0..=steps {
+                if s > 0 {
+                    let mut left = speed * 0.2;
+                    while left > 0.0 && k < way.len() {
+                        let d = p.distance(way[k]);
+                        if d <= left {
+                            left -= d;
+                            p = way[k];
+                            k += 1;
+                        } else {
+                            p += (way[k] - p) / d * left;
+                            left = 0.0;
+                        }
+                    }
+                }
+                states.push(TimedState {
+                    t_s: t + 0.2 * s as f64,
+                    position_m: p.extend(now.z) + DVec3::Z * 0.9,
+                    velocity_mps: DVec3::ZERO,
+                });
+            }
+            TrajectoryMode {
+                probability: (4.0 * c).exp() / total,
+                states,
+            }
+        })
+        .collect()
+}
+
+/// Whether some node reached goes on from `i`.
+fn order_has_child(map: &FloorMap, dist: &[f64], prev: &[usize], i: usize) -> bool {
+    let (x, y) = ((i % map.nx) as i64, (i / map.nx) as i64);
+    (-1..=1).any(|dy| {
+        (-1..=1).any(|dx| {
+            let (u, w) = (x + dx, y + dy);
+            if (dx, dy) == (0, 0) || u < 0 || w < 0 || u as usize >= map.nx || w as usize >= map.ny
+            {
+                return false;
+            }
+            let j = w as usize * map.nx + u as usize;
+            dist[j].is_finite() && prev[j] == i
+        })
+    })
+}
+
 /// How the people and the robot behave beyond their plans.
 #[derive(Clone, Copy, Debug, Default)]
 struct Opts {
@@ -263,6 +508,11 @@ struct Opts {
     /// When no safe plan is found, the robot stops where it is and tries
     /// again (for up to `WAIT_MAX_S`, then goes on with its old plan).
     wait: bool,
+    /// People wander (see [`Person::new`]).
+    wander: bool,
+    /// Forecast people along the floor plan ([`forecast_map`]), not in
+    /// straight lines.
+    map_forecast: bool,
 }
 
 /// The people's reaction (see `Opts::react`): repulsion at contact
@@ -359,6 +609,7 @@ fn run(
     start: DVec3,
     method: &str,
     opts: Opts,
+    maps: &[FloorMap],
 ) -> Option<Outcome> {
     let still = method == "still";
     let diag = std::env::var("CROWD_DIAG").is_ok();
@@ -366,7 +617,12 @@ fn run(
     let n = people.len();
     let first = {
         let seen = |i: usize, tt: f64| crowd.at(i, tt);
-        mission.plan(command, start, 0.0, &forecast(n, &seen, 0.0, still))
+        let f = if opts.map_forecast && !still {
+            forecast_map(maps, n, &seen, 0.0)
+        } else {
+            forecast(n, &seen, 0.0, still)
+        };
+        mission.plan(command, start, 0.0, &f)
     };
     let mut plan: MissionPlan = match first {
         Ok(p) => p,
@@ -442,7 +698,12 @@ fn run(
             next_replan = t + REPLAN_S;
             out.replans += 1;
             let seen = |i: usize, tt: f64| crowd.at(i, tt);
-            match mission.replan(&plan, at, t, &forecast(n, &seen, t, still)) {
+            let f = if opts.map_forecast && !still {
+                forecast_map(maps, n, &seen, t)
+            } else {
+                forecast(n, &seen, t, still)
+            };
+            match mission.replan(&plan, at, t, &f) {
                 Ok(p) => {
                     plan = p;
                     delay = 0.0;
@@ -520,7 +781,7 @@ fn main() {
         let maps = [FloorMap::new(&mission, 0), FloorMap::new(&mission, 1)];
         let people: Vec<Person> = (0..2)
             .flat_map(|f| (0..PEOPLE[f]).map(move |_| f))
-            .filter_map(|f| Person::new(&maps[f], f, &mut rng))
+            .filter_map(|f| Person::new(&maps[f], f, &mut rng, false))
             .collect();
         let start = DVec3::new(-3.5, -2.0, 0.0);
         for (what, fc) in [
@@ -552,11 +813,17 @@ fn main() {
     let opts = Opts {
         react: args.iter().any(|a| a == "--react"),
         wait: args.iter().any(|a| a == "--wait"),
+        wander: args.iter().any(|a| a == "--wander"),
+        map_forecast: args.iter().any(|a| a == "--map-forecast"),
     };
     println!(
         "{opts:?}, least risk weight {}",
         mission.planner.fallback_risk_weight_s
     );
+    if std::env::var("CROWD_FDE").is_ok() {
+        forecast_errors(&maps, opts.wander);
+        return;
+    }
     let methods = ["once", "replan", "still"];
     let mut rng = Rng(env("CROWD_SEED", 7.0) as u64 * 0x9E37_79B9_7F4A_7C15 + 1);
     let mut jobs = Vec::new();
@@ -564,7 +831,7 @@ fn main() {
         let mut people = Vec::new();
         for (floor, n) in PEOPLE.iter().enumerate() {
             for _ in 0..*n {
-                if let Some(p) = Person::new(&maps[floor], floor, &mut rng) {
+                if let Some(p) = Person::new(&maps[floor], floor, &mut rng, opts.wander) {
                     people.push(p);
                 }
             }
@@ -612,7 +879,7 @@ fn main() {
                     break;
                 };
                 let (people, command, start) = &jobs[i];
-                let o = run(&mission, people, command, *start, methods[k], opts);
+                let o = run(&mission, people, command, *start, methods[k], opts, &maps);
                 eprintln!(
                     "DONE {i} {} | {}",
                     methods[k],
@@ -711,6 +978,65 @@ fn main() {
         mcnemar_p(only_once, only_replan),
         mcnemar_p(only_still, only_replan_vs_still)
     );
+}
+
+/// How far off each forecast is (most likely way, and nearest of its
+/// ways) 3 s and 6 s ahead, for walking people at random times.
+fn forecast_errors(maps: &[FloorMap; 2], wander: bool) {
+    let mut rng = Rng(11);
+    let mut err = [[0.0f64; 4]; 2];
+    let mut n = 0usize;
+    for _ in 0..40 {
+        let people: Vec<Person> = (0..2)
+            .flat_map(|f| (0..PEOPLE[f]).map(move |_| f))
+            .filter_map(|f| Person::new(&maps[f], f, &mut rng, wander))
+            .collect();
+        for _ in 0..10 {
+            let t = 5.0 + 70.0 * rng.next();
+            let seen = |i: usize, tt: f64| people[i].position(tt);
+            let sets = [
+                forecast(people.len(), &seen, t, false),
+                forecast_map(maps, people.len(), &seen, t),
+            ];
+            for (i, p) in people.iter().enumerate() {
+                if (p.position(t) - p.position(t - 0.8)).length() < 0.3 * 0.8 {
+                    continue;
+                }
+                n += 1;
+                for (k, set) in sets.iter().enumerate() {
+                    let a = &set.agents[i];
+                    for (h, dt) in [3.0, 6.0].iter().enumerate() {
+                        let truth = p.position(t + dt).truncate();
+                        let at = |m: &TrajectoryMode| {
+                            let s = m
+                                .states
+                                .iter()
+                                .min_by(|x, y| {
+                                    (x.t_s - t - dt).abs().total_cmp(&(y.t_s - t - dt).abs())
+                                })
+                                .expect("states");
+                            s.position_m.truncate().distance(truth)
+                        };
+                        let best = a
+                            .modes
+                            .iter()
+                            .max_by(|x, y| x.probability.total_cmp(&y.probability))
+                            .expect("mode");
+                        err[k][h] += at(best);
+                        err[k][2 + h] += a.modes.iter().map(at).fold(f64::INFINITY, f64::min);
+                    }
+                }
+            }
+        }
+    }
+    println!("{n} walking people (wander {wander})");
+    for (k, name) in ["straight", "map"].iter().enumerate() {
+        let e = err[k].map(|x| x / n.max(1) as f64);
+        println!(
+            "  {name:9} most likely: 3 s {:.2} m, 6 s {:.2} m | nearest way: 3 s {:.2} m, 6 s {:.2} m",
+            e[0], e[1], e[2], e[3]
+        );
+    }
 }
 
 /// Exact two-sided sign test on discordant pairs.
