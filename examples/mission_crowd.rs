@@ -560,6 +560,9 @@ struct Opts {
     /// Forecast people along the floor plan ([`forecast_map`]), not in
     /// straight lines.
     map_forecast: bool,
+    /// Forecast people with `robot_navigation::FloorPlanForecaster`
+    /// ([`forecast_floor_plan`]).
+    floor_plan: bool,
 }
 
 /// The people's reaction (see `Opts::react`): repulsion at contact
@@ -722,7 +725,9 @@ fn run(
     let n = people.len();
     let first = {
         let seen = |i: usize, tt: f64| crowd.at(i, tt);
-        let f = if opts.map_forecast && !still {
+        let f = if opts.floor_plan && !still {
+            forecast_floor_plan(maps, n, &seen, 0.0)
+        } else if opts.map_forecast && !still {
             forecast_map(maps, n, &seen, 0.0)
         } else {
             forecast(n, &seen, 0.0, still)
@@ -824,7 +829,9 @@ fn run(
             next_replan = t + REPLAN_S;
             out.replans += 1;
             let seen = |i: usize, tt: f64| crowd.at(i, tt);
-            let f = if opts.map_forecast && !still {
+            let f = if opts.floor_plan && !still {
+                forecast_floor_plan(maps, n, &seen, t)
+            } else if opts.map_forecast && !still {
                 forecast_map(maps, n, &seen, t)
             } else {
                 forecast(n, &seen, t, still)
@@ -944,6 +951,7 @@ fn main() {
         wait: args.iter().any(|a| a == "--wait"),
         wander: args.iter().any(|a| a == "--wander"),
         map_forecast: args.iter().any(|a| a == "--map-forecast"),
+        floor_plan: args.iter().any(|a| a == "--floor-plan"),
     };
     println!(
         "{opts:?}, least risk weight {}",
