@@ -520,7 +520,8 @@ fn forecast_floor_plan(
             .expect("floor grid")
         })
         .collect();
-    let f = robot_navigation::FloorPlanForecaster::new(floors);
+    let mut f = robot_navigation::FloorPlanForecaster::new(floors);
+    f.straight_weight = env("FLOOR_STRAIGHT", f.straight_weight);
     let tracks: Vec<AgentTrack> = (0..n)
         .map(|id| AgentTrack {
             agent_id: id as u64,
