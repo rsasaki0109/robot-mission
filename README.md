@@ -333,7 +333,7 @@ not predicted there until it is too late for a robot slower than they are.
 ![The same mission planned once, replanned every second, and replanned with the people as still obstacles](docs/media/mission_crowd.gif)
 
 Mission 11 of the 60 below ("go to the kitchen", people wandering,
-floor-plan forecast, least-risk plan), the same people and clock in each
+the earlier floor-plan forecast `--map-forecast`, least-risk plan), the same people and clock in each
 tile: planned once (left) and replanned with the people standing still as
 a costmap has them (right), the robot walks into someone at 4.7 s and
 4.9 s; replanned every second on the forecast (middle, orange: each
@@ -342,43 +342,49 @@ person's forecast ways), it swerves round them and is in the kitchen at
 and robot-stack's `gif_montage`.
 
 
-`--map-forecast`: each walking person is expected to keep walking at
-their speed along shortest ways over the floor (round corners, along
-corridors, into rooms): up to three ways that start out roughly the way
-they are heading, weighted by how well they do; someone standing, to stay.
-The people walk shortest ways too, so to keep the forecast from knowing
-their walks, `--wander` sends half the walks by a random spot on the way
-and makes every walk sway 0.15 m from side to side. Forecast errors over
-1161 walking people (`CROWD_FDE=1 ... --wander`):
+`--floor-plan` forecasts people with `robot_navigation::FloorPlanForecaster`:
+each walking person is expected to keep walking at their speed along
+shortest ways over the floor (round corners, along corridors, into rooms),
+straightened where they can see ahead: up to three ways that start out
+roughly the way they are heading, weighted by how well they do; someone
+standing, to stay. (`--map-forecast` is the example's earlier version of
+the same idea, kept for comparison.) The people walk shortest ways too, so
+to keep the forecast from knowing their walks, `--wander` sends half the
+walks by a random spot on the way and makes every walk sway 0.15 m from
+side to side. Forecast errors over 1161 walking people
+(`CROWD_FDE=1 ... --wander`):
 
 | forecast | most likely way, 3 s / 6 s | nearest of its ways, 3 s / 6 s |
 | --- | --- | --- |
 | straight (constant velocity) | 2.03 m / 5.10 m | 2.03 m / 5.10 m |
-| floor plan | 1.61 m / 3.40 m | 0.73 m / 2.35 m |
+| floor plan, earlier (`--map-forecast`) | 1.61 m / 3.40 m | 0.73 m / 2.35 m |
+| **floor plan (`--floor-plan`)** | **1.08 m / 2.57 m** | 0.78 m / 1.74 m |
 
 With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
 
 | forecast | once | replan | still | replan: mean time |
 | --- | --- | --- | --- | --- |
-| floor plan | 53.3 % | 53.3 % | 50.0 % | 21.7 s |
+| floor plan | 55.0 % | 53.3 % | 50.0 % | 21.7 s |
 | straight, `--least-risk` | 46.7 % | 40.0 % | 50.0 % | 25.1 s |
-| **floor plan, `--least-risk`** | 48.3 % | **31.7 %** | 50.0 % | 22.7 s |
+| floor plan, earlier, `--least-risk` | 48.3 % | 31.7 % | 50.0 % | 22.7 s |
+| **floor plan, `--least-risk`** | 43.3 % | **26.7 %** | 50.0 % | 23.2 s |
 
 - The floor-plan forecast on its own does nothing: it spreads each person
-  over up to three ways, and 67 % of replans then find no path under the
+  over up to three ways, and 65 % of replans then find no path under the
   risk threshold, so the robot keeps a plan made without them.
 - With the least risky plan when there is no safe one, replanning on the
-  floor-plan forecast **hits people in 19 of 60 missions, against 29 for
-  planning once (only once 11, only replan 1: p = 0.006) and 30 for the
-  costmap's still people (13 against 2: p = 0.007)**, and takes about as
-  long (22.7 s against 22.5 s).
+  floor-plan forecast **hits people in 16 of 60 missions, against 26 for
+  planning once (only once 12, only replan 2: p = 0.013) and 30 for the
+  costmap's still people (15 against 1: p = 0.0005)**, and takes 0.7 s
+  longer than the costmap (23.2 s against 22.5 s).
 - With the straight forecast instead, replanning is not significantly
   better than the costmap (24 against 30; p = 0.18). Against each other
-  the two forecasts differ by 24 to 19 (p = 0.30): the floor plan helps,
-  but on 60 missions only together with replanning and the least-risk
-  plan is the difference clear.
-- Still a third of missions hit someone: the people do not react, and the
-  robot is slower than they are.
+  the two forecasts differ by 24 to 16 (only straight 11, only floor plan
+  3: p = 0.057), and the straight one is 1.9 s slower. The earlier
+  version of the floor plan does about as well as this one (19 against
+  16, p = 0.55).
+- Still a quarter of missions hit someone: the people do not react, and
+  the robot is slower than they are.
 
 When the wandering people also step aside (`--react`,
 `results/mission_crowd_wander_react_60.txt`):
@@ -386,19 +392,19 @@ When the wandering people also step aside (`--react`,
 | forecast, `--least-risk` | once | replan | still | replan: mean time |
 | --- | --- | --- | --- | --- |
 | straight | 38.3 % | **18.3 %** | 40.0 % | 25.3 s |
-| floor plan | 38.3 % | **23.3 %** | 40.0 % | 22.6 s |
+| floor plan | 36.7 % | **23.3 %** | 40.0 % | 23.3 s |
 
-- Replanning still beats planning once and the costmap's still people with
-  either forecast (straight: 14 against 2, p = 0.004, and 15 against 2,
-  p = 0.002; floor plan: 12 against 3, p = 0.035, and 12 against 2,
-  p = 0.013).
-- The forecasts no longer differ (floor plan 14, straight 11; only one
-  7, only the other 4, p = 0.55). People who make room for the robot take
-  away what the floor plan added; the floor plan is still 2.7 s faster.
+- Replanning still beats the costmap's still people with either forecast
+  (straight: 15 against 2, p = 0.002; floor plan: 14 against 4,
+  p = 0.031), and planning once (straight: 14 against 2, p = 0.004; floor
+  plan: 12 against 4, p = 0.077).
+- The forecasts no longer differ (floor plan 14, straight 11; only one 9,
+  only the other 6, p = 0.61). People who make room for the robot take
+  away what the floor plan added; the floor plan is still 2 s faster.
 
 ```bash
 cargo run --release --example mission_crowd -- data/house.ply data/house.json 60 \
-    [--react] [--wait] [--least-risk] [--wander] [--map-forecast]
+    [--react] [--wait] [--least-risk] [--wander] [--floor-plan | --map-forecast]
 CROWD_TRACE=11 CROWD_TRACE_OUT=trace.json cargo run --release --example mission_crowd -- \
     data/house.ply data/house.json 60 --wander --map-forecast --least-risk
 cargo run --release --example crowd_replay -- data/house.ply data/house.json \
