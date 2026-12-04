@@ -1,0 +1,19 @@
+# people wander and step aside (--wander --react); 60 missions, the same ones in every block
+== crowd60_basewanderleastriskreact.err: 60 missions
+  once    hit  38.3% (23/60)  reached  100%  time  22.3s  waited  0.0s  replans 0 (0)
+  replan  hit  18.3% (11/60)  reached  100%  time  25.3s  waited  0.0s  replans 953 (36)
+  still   hit  40.0% (24/60)  reached  100%  time  22.3s  waited  0.0s  replans 803 (65)
+  only once 14, only replan 2: p = 0.0042
+  only still 15, only replan 2: p = 0.0023
+  only once 3, only still 4: p = 1.0000
+== crowd60_basewandermapforecastleastriskreact.err: 60 missions
+  once    hit  38.3% (23/60)  reached  100%  time  21.7s  waited  0.0s  replans 0 (0)
+  replan  hit  23.3% (14/60)  reached  100%  time  22.6s  waited  0.0s  replans 822 (89)
+  still   hit  40.0% (24/60)  reached  100%  time  22.3s  waited  0.0s  replans 803 (65)
+  only once 12, only replan 3: p = 0.0352
+  only still 12, only replan 2: p = 0.0129
+  only once 3, only still 4: p = 1.0000
+60 missions in both
+  once    basewandermapforecastleastriskreact.err 23  vs  basewanderleastriskreact.err 23   (only first 3, only second 3, p = 1.000)
+  replan  basewandermapforecastleastriskreact.err 14  vs  basewanderleastriskreact.err 11   (only first 7, only second 4, p = 0.549)
+  still   basewandermapforecastleastriskreact.err 24  vs  basewanderleastriskreact.err 24   (only first 0, only second 0, p = 1.000)

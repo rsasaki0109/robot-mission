@@ -380,6 +380,22 @@ With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
 - Still a third of missions hit someone: the people do not react, and the
   robot is slower than they are.
 
+When the wandering people also step aside (`--react`,
+`results/mission_crowd_wander_react_60.txt`):
+
+| forecast, `--least-risk` | once | replan | still | replan: mean time |
+| --- | --- | --- | --- | --- |
+| straight | 38.3 % | **18.3 %** | 40.0 % | 25.3 s |
+| floor plan | 38.3 % | **23.3 %** | 40.0 % | 22.6 s |
+
+- Replanning still beats planning once and the costmap's still people with
+  either forecast (straight: 14 against 2, p = 0.004, and 15 against 2,
+  p = 0.002; floor plan: 12 against 3, p = 0.035, and 12 against 2,
+  p = 0.013).
+- The forecasts no longer differ (floor plan 14, straight 11; only one
+  7, only the other 4, p = 0.55). People who make room for the robot take
+  away what the floor plan added; the floor plan is still 2.7 s faster.
+
 ```bash
 cargo run --release --example mission_crowd -- data/house.ply data/house.json 60 \
     [--react] [--wait] [--least-risk] [--wander] [--map-forecast]
