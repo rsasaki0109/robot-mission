@@ -328,9 +328,49 @@ constant-velocity forecast runs straight on through walls, so someone
 coming round a corner, or turning into the corridor the robot is in, is
 not predicted there until it is too late for a robot slower than they are.
 
+### A forecast that follows the floor plan
+
+`--map-forecast`: each walking person is expected to keep walking at
+their speed along shortest ways over the floor (round corners, along
+corridors, into rooms): up to three ways that start out roughly the way
+they are heading, weighted by how well they do; someone standing, to stay.
+The people walk shortest ways too, so to keep the forecast from knowing
+their walks, `--wander` sends half the walks by a random spot on the way
+and makes every walk sway 0.15 m from side to side. Forecast errors over
+1161 walking people (`CROWD_FDE=1 ... --wander`):
+
+| forecast | most likely way, 3 s / 6 s | nearest of its ways, 3 s / 6 s |
+| --- | --- | --- |
+| straight (constant velocity) | 2.03 m / 5.10 m | 2.03 m / 5.10 m |
+| floor plan | 1.61 m / 3.40 m | 0.73 m / 2.35 m |
+
+With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
+
+| forecast | once | replan | still | replan: mean time |
+| --- | --- | --- | --- | --- |
+| floor plan | 53.3 % | 53.3 % | 50.0 % | 21.7 s |
+| straight, `--least-risk` | 46.7 % | 40.0 % | 50.0 % | 25.1 s |
+| **floor plan, `--least-risk`** | 48.3 % | **31.7 %** | 50.0 % | 22.7 s |
+
+- The floor-plan forecast on its own does nothing: it spreads each person
+  over up to three ways, and 67 % of replans then find no path under the
+  risk threshold, so the robot keeps a plan made without them.
+- With the least risky plan when there is no safe one, replanning on the
+  floor-plan forecast **hits people in 19 of 60 missions, against 29 for
+  planning once (only once 11, only replan 1: p = 0.006) and 30 for the
+  costmap's still people (13 against 2: p = 0.007)**, and takes about as
+  long (22.7 s against 22.5 s).
+- With the straight forecast instead, replanning is not significantly
+  better than the costmap (24 against 30; p = 0.18). Against each other
+  the two forecasts differ by 24 to 19 (p = 0.30): the floor plan helps,
+  but on 60 missions only together with replanning and the least-risk
+  plan is the difference clear.
+- Still a third of missions hit someone: the people do not react, and the
+  robot is slower than they are.
+
 ```bash
 cargo run --release --example mission_crowd -- data/house.ply data/house.json 60 \
-    [--react] [--wait] [--least-risk]
+    [--react] [--wait] [--least-risk] [--wander] [--map-forecast]
 ```
 
 ## Limits

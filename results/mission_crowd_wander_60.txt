@@ -1,0 +1,36 @@
+# people wander (--wander); 60 missions, the same ones in every block
+== crowd60_basewandermapforecast.err: 60 missions
+  once    hit  53.3% (32/60)  reached  100%  time  21.4s  waited  0.0s  replans 0 (0)
+  replan  hit  53.3% (32/60)  reached  100%  time  21.7s  waited  0.0s  replans 763 (510)
+  still   hit  50.0% (30/60)  reached  100%  time  22.1s  waited  0.0s  replans 789 (202)
+  only once 0, only replan 0: p = 1.0000
+  only still 2, only replan 4: p = 0.6875
+  only once 4, only still 2: p = 0.6875
+== crowd60_basewanderleastrisk.err: 60 missions
+  once    hit  46.7% (28/60)  reached  100%  time  22.3s  waited  0.0s  replans 0 (0)
+  replan  hit  40.0% (24/60)  reached  100%  time  25.1s  waited  0.0s  replans 947 (35)
+  still   hit  50.0% (30/60)  reached  100%  time  22.5s  waited  0.0s  replans 813 (64)
+  only once 10, only replan 6: p = 0.4545
+  only still 10, only replan 4: p = 0.1796
+  only once 2, only still 4: p = 0.6875
+== crowd60_basewandermapforecastleastrisk.err: 60 missions
+  once    hit  48.3% (29/60)  reached  100%  time  21.7s  waited  0.0s  replans 0 (0)
+  replan  hit  31.7% (19/60)  reached  100%  time  22.7s  waited  0.0s  replans 826 (88)
+  still   hit  50.0% (30/60)  reached  100%  time  22.5s  waited  0.0s  replans 813 (64)
+  only once 11, only replan 1: p = 0.0063
+  only still 13, only replan 2: p = 0.0074
+  only once 2, only still 3: p = 1.0000
+# map forecast against straight, both --least-risk
+60 missions in both
+  once    basewanderleastrisk.err 28  vs  basewandermapforecastleastrisk.err 29   (only first 4, only second 5, p = 1.000)
+  replan  basewanderleastrisk.err 24  vs  basewandermapforecastleastrisk.err 19   (only first 10, only second 5, p = 0.302)
+  still   basewanderleastrisk.err 30  vs  basewandermapforecastleastrisk.err 30   (only first 0, only second 0, p = 1.000)
+# --least-risk with the map forecast
+60 missions in both
+  once    basewandermapforecast.err 32  vs  basewandermapforecastleastrisk.err 29   (only first 5, only second 2, p = 0.453)
+  replan  basewandermapforecast.err 32  vs  basewandermapforecastleastrisk.err 19   (only first 14, only second 1, p = 0.001)
+  still   basewandermapforecast.err 30  vs  basewandermapforecastleastrisk.err 30   (only first 0, only second 0, p = 1.000)
+# forecast errors (CROWD_FDE=1, --wander)
+1161 walking people (wander true)
+  straight  most likely: 3 s 2.03 m, 6 s 5.10 m | nearest way: 3 s 2.03 m, 6 s 5.10 m
+  map       most likely: 3 s 1.61 m, 6 s 3.40 m | nearest way: 3 s 0.73 m, 6 s 2.35 m
