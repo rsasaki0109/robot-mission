@@ -498,6 +498,53 @@ fn order_has_child(map: &FloorMap, dist: &[f64], prev: &[usize], i: usize) -> bo
     })
 }
 
+/// The people forecast by `robot_navigation::FloorPlanForecaster` on the
+/// same floors, seen as in [`forecast`].
+fn forecast_floor_plan(
+    maps: &[FloorMap],
+    n: usize,
+    seen: &dyn Fn(usize, f64) -> DVec3,
+    t: f64,
+) -> ForecastSet {
+    let floors = maps
+        .iter()
+        .map(|m| {
+            robot_navigation::FloorGrid::new(
+                m.pos[0],
+                m.pos[1].x - m.pos[0].x,
+                m.nx,
+                m.ny,
+                m.ok.clone(),
+                m.z + 0.9,
+            )
+            .expect("floor grid")
+        })
+        .collect();
+    let f = robot_navigation::FloorPlanForecaster::new(floors);
+    let tracks: Vec<AgentTrack> = (0..n)
+        .map(|id| AgentTrack {
+            agent_id: id as u64,
+            radius_m: 0.25,
+            history: (0..8)
+                .rev()
+                .map(|k| {
+                    let tt = t - 0.4 * f64::from(k);
+                    TimedState {
+                        t_s: tt,
+                        position_m: seen(id, tt) + DVec3::Z * 0.9,
+                        velocity_mps: DVec3::ZERO,
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let mut set = f.forecast(&tracks, t, FORECAST_S).expect("forecast");
+    for a in &mut set.agents {
+        a.half_height_m = 0.9;
+    }
+    set
+}
+
 /// How the people and the robot behave beyond their plans.
 #[derive(Clone, Copy, Debug, Default)]
 struct Opts {
@@ -1109,7 +1156,7 @@ fn main() {
 /// ways) 3 s and 6 s ahead, for walking people at random times.
 fn forecast_errors(maps: &[FloorMap; 2], wander: bool) {
     let mut rng = Rng(11);
-    let mut err = [[0.0f64; 4]; 2];
+    let mut err = [[0.0f64; 4]; 3];
     let mut n = 0usize;
     for _ in 0..40 {
         let people: Vec<Person> = (0..2)
@@ -1122,6 +1169,7 @@ fn forecast_errors(maps: &[FloorMap; 2], wander: bool) {
             let sets = [
                 forecast(people.len(), &seen, t, false),
                 forecast_map(maps, people.len(), &seen, t),
+                forecast_floor_plan(maps, people.len(), &seen, t),
             ];
             for (i, p) in people.iter().enumerate() {
                 if (p.position(t) - p.position(t - 0.8)).length() < 0.3 * 0.8 {
@@ -1155,7 +1203,7 @@ fn forecast_errors(maps: &[FloorMap; 2], wander: bool) {
         }
     }
     println!("{n} walking people (wander {wander})");
-    for (k, name) in ["straight", "map"].iter().enumerate() {
+    for (k, name) in ["straight", "map", "library"].iter().enumerate() {
         let e = err[k].map(|x| x / n.max(1) as f64);
         println!(
             "  {name:9} most likely: 3 s {:.2} m, 6 s {:.2} m | nearest way: 3 s {:.2} m, 6 s {:.2} m",
