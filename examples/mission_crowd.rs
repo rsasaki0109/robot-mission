@@ -590,6 +590,61 @@ impl<'a> Crowd<'a> {
     }
 }
 
+/// One run recorded for `crowd_replay.rs` (`CROWD_TRACE`).
+#[derive(Debug, Default, serde::Serialize)]
+struct Trace {
+    method: String,
+    command: String,
+    /// When it first came within `COLLIDE_M` of someone, and of whom.
+    hit: Option<(f64, usize)>,
+    /// When it got there.
+    reached_s: Option<f64>,
+    /// Every `DT_S`: time, the robot, everyone.
+    frames: Vec<(f64, [f64; 3], Vec<[f64; 3]>)>,
+    /// Each plan it followed: from when, its way on (every 0.25 s).
+    plans: Vec<(f64, Vec<[f64; 3]>)>,
+    /// The forecast each plan was made on: per person, its ways
+    /// (probability, points every 0.2 s).
+    forecasts: Vec<(f64, Vec<PersonWays>)>,
+}
+
+/// One person's forecast ways: (probability, points every 0.2 s).
+type PersonWays = Vec<(f64, Vec<[f64; 3]>)>;
+
+impl Trace {
+    fn plan(&mut self, t: f64, plan: &MissionPlan, f: &ForecastSet) {
+        let mut way = Vec::new();
+        let mut tt = t;
+        while tt < plan.end_s() + 0.25 {
+            if let Some((p, _)) = plan.position_at(tt.min(plan.end_s())) {
+                way.push(p.to_array());
+            }
+            tt += 0.25;
+        }
+        self.plans.push((t, way));
+        self.forecasts.push((
+            t,
+            f.agents
+                .iter()
+                .map(|a| {
+                    a.modes
+                        .iter()
+                        .map(|m| {
+                            (
+                                m.probability,
+                                m.states
+                                    .iter()
+                                    .map(|s| (s.position_m - DVec3::Z * 0.9).to_array())
+                                    .collect(),
+                            )
+                        })
+                        .collect()
+                })
+                .collect(),
+        ));
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Outcome {
     collided: bool,
@@ -601,7 +656,9 @@ struct Outcome {
     waited_s: f64,
 }
 
-/// Carries out `command` from `start` among `people`.
+/// Carries out `command` from `start` among `people` (recorded in
+/// `trace`, if given).
+#[allow(clippy::too_many_arguments)]
 fn run(
     mission: &Mission,
     people: &[Person],
@@ -610,6 +667,7 @@ fn run(
     method: &str,
     opts: Opts,
     maps: &[FloorMap],
+    mut trace: Option<&mut Trace>,
 ) -> Option<Outcome> {
     let still = method == "still";
     let diag = std::env::var("CROWD_DIAG").is_ok();
@@ -622,8 +680,9 @@ fn run(
         } else {
             forecast(n, &seen, 0.0, still)
         };
-        mission.plan(command, start, 0.0, &f)
+        (mission.plan(command, start, 0.0, &f), f)
     };
+    let (first, first_forecast) = first;
     let mut plan: MissionPlan = match first {
         Ok(p) => p,
         Err(e) => {
@@ -637,6 +696,11 @@ fn run(
                 .ok()?
         }
     };
+    if let Some(tr) = trace.as_deref_mut() {
+        tr.method = method.to_string();
+        tr.command = command.to_string();
+        tr.plan(0.0, &plan, &first_forecast);
+    }
     let mut out = Outcome {
         min_clear_m: f64::INFINITY,
         ..Outcome::default()
@@ -684,11 +748,26 @@ fn run(
                         t - (next_replan - REPLAN_S)
                     );
                 }
+                if d < COLLIDE_M && !out.collided {
+                    if let Some(tr) = trace.as_deref_mut() {
+                        tr.hit = Some((t, i));
+                    }
+                }
                 out.collided |= d < COLLIDE_M;
             }
         }
         seen_robot.push(at);
+        if let Some(tr) = trace.as_deref_mut() {
+            tr.frames.push((
+                t,
+                at.to_array(),
+                (0..n).map(|i| crowd.at(i, t).to_array()).collect(),
+            ));
+        }
         if t - delay >= plan.end_s() {
+            if let Some(tr) = trace.as_deref_mut() {
+                tr.reached_s = Some(t);
+            }
             out.reached = true;
             out.time_s = t;
             return Some(out);
@@ -706,6 +785,9 @@ fn run(
             match mission.replan(&plan, at, t, &f) {
                 Ok(p) => {
                     plan = p;
+                    if let Some(tr) = trace.as_deref_mut() {
+                        tr.plan(t, &plan, &f);
+                    }
                     delay = 0.0;
                     waiting = 0.0;
                 }
@@ -855,6 +937,47 @@ fn main() {
         }
         jobs.push((people, command, start));
     }
+    // CROWD_TRACE=k: record mission k carried out every way, as JSON to
+    // CROWD_TRACE_OUT, for crowd_replay.rs.
+    if let Ok(k) = std::env::var("CROWD_TRACE") {
+        let k: usize = k.parse().expect("CROWD_TRACE: a mission number");
+        let (people, command, start) = &jobs[k];
+        let traces: Vec<Trace> = std::thread::scope(|sc| {
+            let handles: Vec<_> = methods
+                .iter()
+                .map(|m| {
+                    let (mission, maps) = (&mission, &maps);
+                    sc.spawn(move || {
+                        let mut tr = Trace::default();
+                        run(
+                            mission,
+                            people,
+                            command,
+                            *start,
+                            m,
+                            opts,
+                            maps,
+                            Some(&mut tr),
+                        );
+                        tr
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("run"))
+                .collect()
+        });
+        for tr in &traces {
+            println!(
+                "{k} {command} from {start:.1}: {} hit {:?} reached {:?}",
+                tr.method, tr.hit, tr.reached_s
+            );
+        }
+        let out = std::env::var("CROWD_TRACE_OUT").unwrap_or_else(|_| "crowd_trace.json".into());
+        std::fs::write(&out, serde_json::to_string(&traces).expect("json")).expect("trace");
+        return;
+    }
     let skip: Vec<usize> = std::env::var("CROWD_SKIP")
         .unwrap_or_default()
         .split(',')
@@ -879,7 +1002,9 @@ fn main() {
                     break;
                 };
                 let (people, command, start) = &jobs[i];
-                let o = run(&mission, people, command, *start, methods[k], opts, &maps);
+                let o = run(
+                    &mission, people, command, *start, methods[k], opts, &maps, None,
+                );
                 eprintln!(
                     "DONE {i} {} | {}",
                     methods[k],
