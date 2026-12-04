@@ -330,6 +330,18 @@ not predicted there until it is too late for a robot slower than they are.
 
 ### A forecast that follows the floor plan
 
+![The same mission planned once, replanned every second, and replanned with the people as still obstacles](docs/media/mission_crowd.gif)
+
+Mission 11 of the 60 below ("go to the kitchen", people wandering,
+floor-plan forecast, least-risk plan), the same people and clock in each
+tile: planned once (left) and replanned with the people standing still as
+a costmap has them (right), the robot walks into someone at 4.7 s and
+4.9 s; replanned every second on the forecast (middle, orange: each
+person's forecast ways), it swerves round them and is in the kitchen at
+12.8 s instead of 10.3 s. Made with `CROWD_TRACE=11`, `crowd_replay.rs`
+and robot-stack's `gif_montage`.
+
+
 `--map-forecast`: each walking person is expected to keep walking at
 their speed along shortest ways over the floor (round corners, along
 corridors, into rooms): up to three ways that start out roughly the way
@@ -371,6 +383,10 @@ With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
 ```bash
 cargo run --release --example mission_crowd -- data/house.ply data/house.json 60 \
     [--react] [--wait] [--least-risk] [--wander] [--map-forecast]
+CROWD_TRACE=11 CROWD_TRACE_OUT=trace.json cargo run --release --example mission_crowd -- \
+    data/house.ply data/house.json 60 --wander --map-forecast --least-risk
+cargo run --release --example crowd_replay -- data/house.ply data/house.json \
+    data/example-robot-data trace.json crowd   # crowd_once.gif, crowd_replan.gif, crowd_still.gif
 ```
 
 ## Limits
