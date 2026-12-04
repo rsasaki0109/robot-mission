@@ -346,8 +346,9 @@ and robot-stack's `gif_montage`.
 each walking person is expected to keep walking at their speed along
 shortest ways over the floor (round corners, along corridors, into rooms),
 straightened where they can see ahead: up to three ways that start out
-roughly the way they are heading, weighted by how well they do; someone
-standing, to stay. (`--map-forecast` is the example's earlier version of
+roughly the way they are heading, weighted by how well they do, and the
+straight way, weighted by how open the floor is ahead; someone standing,
+to stay. (`--map-forecast` is the example's earlier version of
 the same idea, kept for comparison.) The people walk shortest ways too, so
 to keep the forecast from knowing their walks, `--wander` sends half the
 walks by a random spot on the way and makes every walk sway 0.15 m from
@@ -358,7 +359,7 @@ side to side. Forecast errors over 1161 walking people
 | --- | --- | --- |
 | straight (constant velocity) | 2.03 m / 5.10 m | 2.03 m / 5.10 m |
 | floor plan, earlier (`--map-forecast`) | 1.61 m / 3.40 m | 0.73 m / 2.35 m |
-| **floor plan (`--floor-plan`)** | **1.08 m / 2.57 m** | 0.78 m / 1.74 m |
+| **floor plan (`--floor-plan`)** | **1.12 m / 2.63 m** | 0.84 m / 1.94 m |
 
 With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
 
@@ -367,22 +368,20 @@ With people wandering, 60 missions (`results/mission_crowd_wander_60.txt`):
 | floor plan | 55.0 % | 53.3 % | 50.0 % | 21.7 s |
 | straight, `--least-risk` | 46.7 % | 40.0 % | 50.0 % | 25.1 s |
 | floor plan, earlier, `--least-risk` | 48.3 % | 31.7 % | 50.0 % | 22.7 s |
-| **floor plan, `--least-risk`** | 43.3 % | **26.7 %** | 50.0 % | 23.2 s |
+| **floor plan, `--least-risk`** | 43.3 % | **23.3 %** | 50.0 % | 23.4 s |
 
 - The floor-plan forecast on its own does nothing: it spreads each person
   over up to three ways, and 65 % of replans then find no path under the
   risk threshold, so the robot keeps a plan made without them.
 - With the least risky plan when there is no safe one, replanning on the
-  floor-plan forecast **hits people in 16 of 60 missions, against 26 for
-  planning once (only once 12, only replan 2: p = 0.013) and 30 for the
-  costmap's still people (15 against 1: p = 0.0005)**, and takes 0.7 s
-  longer than the costmap (23.2 s against 22.5 s).
+  floor-plan forecast **hits people in 14 of 60 missions, against 26 for
+  planning once (only once 14, only replan 2: p = 0.004) and 30 for the
+  costmap's still people (17 against 1: p = 0.0001)**, and takes 0.9 s
+  longer than the costmap (23.4 s against 22.5 s).
 - With the straight forecast instead, replanning is not significantly
-  better than the costmap (24 against 30; p = 0.18). Against each other
-  the two forecasts differ by 24 to 16 (only straight 11, only floor plan
-  3: p = 0.057), and the straight one is 1.9 s slower. The earlier
-  version of the floor plan does about as well as this one (19 against
-  16, p = 0.55).
+  better than the costmap (24 against 30; p = 0.18). **Against each other
+  the two forecasts differ by 24 to 14 (only straight 12, only floor plan
+  2: p = 0.013)**, and the straight one is 1.7 s slower.
 - Still a quarter of missions hit someone: the people do not react, and
   the robot is slower than they are.
 
@@ -392,7 +391,7 @@ When the wandering people also step aside (`--react`,
 | forecast, `--least-risk` | once | replan | still | replan: mean time |
 | --- | --- | --- | --- | --- |
 | straight | 38.3 % | **18.3 %** | 40.0 % | 25.3 s |
-| floor plan | 36.7 % | **23.3 %** | 40.0 % | 23.3 s |
+| floor plan | 36.7 % | **23.3 %** | 40.0 % | 23.4 s |
 
 - Replanning still beats the costmap's still people with either forecast
   (straight: 15 against 2, p = 0.002; floor plan: 14 against 4,
