@@ -12,8 +12,8 @@ categories = ["science::robotics", "algorithms"]
 
 [dependencies]
 glam = { version = "0.29", features = ["serde"] }
-robot_foresight = { git = "https://github.com/rsasaki0109/robot-foresight", rev = "9ad12498867bff5a081072a5155c21f8510a9274" }
-robot_navigation = { git = "https://github.com/rsasaki0109/robot-navigation", rev = "6530497ae82c58ae9802efd046175eb968902866" }
+robot_foresight = { git = "https://github.com/rsasaki0109/robot-foresight", rev = "0be79eba2f4775317faafa2a314928fe74e23812" }
+robot_navigation = { git = "https://github.com/rsasaki0109/robot-navigation", rev = "2e3ed7e981483718df511f69d5f46fae849f0621" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -28,7 +28,7 @@ ros2 = ["dep:ros2-client"]
 
 [dev-dependencies]
 approx = "0.5"
-robot_manipulation = { git = "https://github.com/rsasaki0109/robot-manipulation", rev = "91e612f7a39045c32b82cda9e60beeeff8b52d7c" }
+robot_manipulation = { git = "https://github.com/rsasaki0109/robot-manipulation", rev = "266d5b5b833b6ecb982f8a54b3ba3b182f944d44" }
 color_quant = "1.1"
 gif = "0.14"
 png = "0.18"
