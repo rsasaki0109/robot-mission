@@ -13,7 +13,7 @@ categories = ["science::robotics", "algorithms"]
 [dependencies]
 glam = { version = "0.29", features = ["serde"] }
 robot_foresight = { git = "https://github.com/rsasaki0109/robot-foresight", rev = "0be79eba2f4775317faafa2a314928fe74e23812" }
-robot_navigation = { git = "https://github.com/rsasaki0109/robot-navigation", rev = "41e3f9b094c3b8eca782846229875d0017ec5207" }
+robot_navigation = { git = "https://github.com/rsasaki0109/robot-navigation", rev = "018993824719ec7534eb355e6d211809171c80ae" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
