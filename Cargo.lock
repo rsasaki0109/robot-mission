@@ -1326,7 +1326,7 @@ dependencies = [
 [[package]]
 name = "robot_navigation"
 version = "0.1.0"
-source = "git+https://github.com/rsasaki0109/robot-navigation?rev=86497a67491e78167538cdb1c1d0112ccc7a03a3#86497a67491e78167538cdb1c1d0112ccc7a03a3"
+source = "git+https://github.com/rsasaki0109/robot-navigation?rev=7f8a7c479a75ecc9e0b8fa51d73cfca8e20d2fc2#7f8a7c479a75ecc9e0b8fa51d73cfca8e20d2fc2"
 dependencies = [
  "glam",
  "robot_foresight",
