@@ -1285,7 +1285,7 @@ dependencies = [
 [[package]]
 name = "robot_foresight"
 version = "0.1.0"
-source = "git+https://github.com/rsasaki0109/robot-foresight?rev=0be79eba2f4775317faafa2a314928fe74e23812#0be79eba2f4775317faafa2a314928fe74e23812"
+source = "git+https://github.com/rsasaki0109/robot-foresight?rev=2bb12b873f1e7bb4ef7e521c6027d599c3100704#2bb12b873f1e7bb4ef7e521c6027d599c3100704"
 dependencies = [
  "glam",
  "serde",
@@ -1296,10 +1296,11 @@ dependencies = [
 [[package]]
 name = "robot_manipulation"
 version = "0.1.0"
-source = "git+https://github.com/rsasaki0109/robot-manipulation?rev=266d5b5b833b6ecb982f8a54b3ba3b182f944d44#266d5b5b833b6ecb982f8a54b3ba3b182f944d44"
+source = "git+https://github.com/rsasaki0109/robot-manipulation?rev=d166d355b7db3432b8adeb58633da7ae3cdf227f#d166d355b7db3432b8adeb58633da7ae3cdf227f"
 dependencies = [
  "glam",
  "robot_foresight",
+ "roxmltree",
  "serde",
 ]
 
@@ -1326,7 +1327,7 @@ dependencies = [
 [[package]]
 name = "robot_navigation"
 version = "0.1.0"
-source = "git+https://github.com/rsasaki0109/robot-navigation?rev=272c32285aa4df82ad3eea1a79a0d5d7f121f66b#272c32285aa4df82ad3eea1a79a0d5d7f121f66b"
+source = "git+https://github.com/rsasaki0109/robot-navigation?rev=26f2f000abf14174200f8d1d3e3e73716c0af767#26f2f000abf14174200f8d1d3e3e73716c0af767"
 dependencies = [
  "glam",
  "robot_foresight",

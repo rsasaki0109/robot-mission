@@ -23,7 +23,7 @@
 
 use glam::{DAffine3, DMat3, DMat4, DQuat, DVec2, DVec3};
 use robot_foresight::{AgentTrack, ForecastSet, Forecaster, TimedState};
-use robot_manipulation::{DhParams, RevoluteJoint, SerialChain};
+use robot_manipulation::{DhParams, Joint, JointKind, JointPlacement, SerialChain};
 use robot_mission::{
     floor_name, Building, Catalog, CatalogObject, ErrandPlan, Mission, MissionPlan, SurfaceParams,
 };
@@ -140,16 +140,18 @@ const LABEL: [f32; 3] = [1.0, 1.0, 1.0];
 /// A Z1-sized 6-DoF arm (0.7 m reach) on the Go2's back.
 fn arm(base: DAffine3) -> SerialChain {
     let pi2 = std::f64::consts::FRAC_PI_2;
-    let j = |a_m, alpha_rad, d_m| RevoluteJoint {
-        dh: DhParams {
+    let j = |a_m, alpha_rad, d_m| Joint {
+        name: String::new(),
+        kind: JointKind::Revolute,
+        placement: JointPlacement::Dh(DhParams {
             a_m,
             alpha_rad,
             d_m,
             theta_offset_rad: 0.0,
-        },
-        lower_rad: -3.1,
-        upper_rad: 3.1,
-        max_velocity_radps: 2.0,
+        }),
+        lower: -3.1,
+        upper: 3.1,
+        max_velocity: 2.0,
     };
     SerialChain {
         base,
@@ -161,7 +163,11 @@ fn arm(base: DAffine3) -> SerialChain {
             j(0.0, -pi2, 0.06),
             j(0.0, 0.0, 0.05),
         ],
+        tool: DAffine3::IDENTITY,
         link_radius_m: 0.03,
+        capsules: Vec::new(),
+        self_collision_pairs: Vec::new(),
+        hulls: Vec::new(),
     }
 }
 
