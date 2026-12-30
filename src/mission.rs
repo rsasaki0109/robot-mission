@@ -619,6 +619,7 @@ impl Mission {
                 heuristic_weight: 1.5,
                 max_expansions: 4_000_000,
                 fallback_risk_weight_s: 0.0,
+                true_distance: false,
             },
         })
     }
